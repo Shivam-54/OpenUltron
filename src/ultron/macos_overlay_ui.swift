@@ -4,7 +4,7 @@ import Foundation
 import WebKit
 
 private let orbSize = NSSize(width: 230, height: 230)
-private let compactPanelHeight: CGFloat = 82
+private let compactPanelHeight: CGFloat = 96
 private let expandedPanelHeight: CGFloat = 250
 
 final class OrbWindow: NSWindow {
@@ -118,6 +118,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     var drawerWebView: WKWebView!
     var statusItem: NSStatusItem!
     var apiTimer: Timer?
+    var presenceTimer: Timer?
     var theme = "crimson"
     var drawerOpen = false
     var drawerOpenWork: DispatchWorkItem?
@@ -135,11 +136,13 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     var microphonePermissionPending = false
     var microphoneTranscribing = false
     var microphoneStatusText = ""
+    private var reportedPresence = ""
     var microphoneUploadTask: URLSessionDataTask?
     var microphoneUploadFile: URL?
     var microphoneUploadEpoch = 0
     var histories: [String: [[String: String]]] = ["ultron": [], "vision": []]
     var activeRequestPersona = "ultron"
+    private var activeRequestPrompt = ""
     var streamSession: URLSession?
     var streamTask: URLSessionDataTask?
     var audioPlayer: AVAudioPlayer?
@@ -207,9 +210,13 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         createDrawer()
         createStatusItem()
         orbWindow.makeKeyAndOrderFront(nil)
+        setState("READY")
         pollPresence()
         apiTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
             self?.pollPresence()
+        }
+        presenceTimer = Timer.scheduledTimer(withTimeInterval: 35, repeats: true) { [weak self] _ in
+            self?.postPresence(force: true)
         }
     }
 
@@ -565,18 +572,18 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
                     } else {
                         self.setListening(false)
                         self.showMicrophoneStatus("Microphone access denied.")
-                        self.setState("READY")
+                        self.reportMicrophoneError()
                     }
                 }
             }
         case .denied, .restricted:
             setListening(false)
             showMicrophoneStatus("Microphone access denied in System Settings.")
-            setState("READY")
+            reportMicrophoneError()
         @unknown default:
             setListening(false)
             showMicrophoneStatus("Microphone access is unavailable.")
-            setState("READY")
+            reportMicrophoneError()
         }
     }
 
@@ -597,7 +604,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
             guard recorder.prepareToRecord(), recorder.record() else {
                 try? FileManager.default.removeItem(at: file)
                 showMicrophoneStatus("I couldn't start microphone recording.")
-                setState("READY")
+                reportMicrophoneError()
                 return
             }
             audioRecorder = recorder
@@ -615,7 +622,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         } catch {
             try? FileManager.default.removeItem(at: file)
             showMicrophoneStatus("I couldn't start microphone recording.")
-            setState("READY")
+            reportMicrophoneError()
         }
     }
 
@@ -661,7 +668,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         } catch {
             try? FileManager.default.removeItem(at: file)
             showMicrophoneStatus("I couldn't read the recording.")
-            setState("READY")
+            reportMicrophoneError()
             return
         }
         let boundary = "UltronBoundary-\(UUID().uuidString)"
@@ -672,7 +679,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         guard let url = URL(string: "http://127.0.0.1:\(apiPort)/v1/speech/transcribe") else {
             try? FileManager.default.removeItem(at: file)
             showMicrophoneStatus("I couldn't prepare the recording for transcription.")
-            setState("READY")
+            reportMicrophoneError()
             return
         }
         var request = URLRequest(url: url)
@@ -756,6 +763,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
 
     @objc private func quitOverlay() {
         apiTimer?.invalidate()
+        presenceTimer?.invalidate()
         stopAllActivity(cancelRecording: true)
         NSApp.terminate(nil)
     }
@@ -805,6 +813,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         guard drawerOpen else { return }
         microphonePermissionPending = false
         if audioRecorder != nil { stopMicrophoneRecording(transcribe: false) }
+        showMicrophoneStatus("")
         drawerOpen = false
         drawerOpenWork?.cancel()
         drawerOpenWork = nil
@@ -922,6 +931,21 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
     }
 
+    private func postHistoryTurn(prompt: String, reply: String) {
+        guard let url = URL(string: "http://127.0.0.1:\(apiPort)/v1/ultron/history") else { return }
+        let now = Date().timeIntervalSince1970
+        let entries: [[String: Any]] = [
+            ["id": "macos-overlay-\(UUID().uuidString)", "ts": now, "role": "user", "text": prompt, "from": "pc"],
+            ["id": "macos-overlay-\(UUID().uuidString)", "ts": now + 0.001, "role": "ultron", "text": reply, "from": "pc"]
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: ["entries": entries]) else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        URLSession.shared.dataTask(with: request).resume()
+    }
+
     private func setTheme(_ value: String, morph: Bool = false) {
         let previousPersona = personaKey
         let safeValue = ["crimson", "amber", "cyan"].contains(value) ? value : "crimson"
@@ -1006,7 +1030,8 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         streamedText = ""
         let persona = personaKey
         activeRequestPersona = persona
-        if spoken { showMicrophoneStatus("") }
+        activeRequestPrompt = prompt
+        showMicrophoneStatus("")
         prepareSpeechReply()
         var personaHistory = histories[persona] ?? []
         personaHistory.append(["role": "user", "content": prompt])
@@ -1083,6 +1108,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         saveHistories()
         let completedText = streamedText
         let completedPersona = activeRequestPersona
+        postHistoryTurn(prompt: activeRequestPrompt, reply: completedText)
         evaluate(drawerWebView, "window.finishReply && window.finishReply()")
         streaming = false
         streamSession?.finishTasksAndInvalidate()
@@ -1108,17 +1134,45 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
             }
             DispatchQueue.main.async {
                 if !self.overlayBusy {
-                    let state = ["thinking", "speaking"].contains(presence) ? presence.uppercased() : "READY"
-                    self.setState(state)
+                    let state: String
+                    switch presence {
+                    case "thinking": state = "THINKING"
+                    case "speaking": state = "SPEAKING"
+                    case "hearing": state = "LISTENING"
+                    default: state = "READY"
+                    }
+                    self.setState(state, reportPresence: false)
                 }
             }
         }.resume()
     }
 
-    private func setState(_ state: String) {
+    private func reportMicrophoneError() {
+        setState("READY", reportPresence: false)
+        reportedPresence = "error"
+        postPresence(force: true)
+    }
+
+    private func setState(_ state: String, reportPresence: Bool = true) {
         let safe = ["READY", "THINKING", "SPEAKING", "LISTENING", "OFFLINE"].contains(state) ? state : "READY"
         orbWebView?.evaluateJavaScript("window.setState && window.setState('\(safe)')")
         drawerWebView?.evaluateJavaScript("window.setState && window.setState('\(safe)')")
+        guard reportPresence, safe != "OFFLINE" else { return }
+        let presence = ["READY": "idle", "THINKING": "thinking", "SPEAKING": "speaking", "LISTENING": "hearing"][safe] ?? "idle"
+        if presence != reportedPresence {
+            reportedPresence = presence
+            postPresence(force: true)
+        }
+    }
+
+    private func postPresence(force: Bool = false) {
+        guard force, let url = URL(string: "http://127.0.0.1:\(apiPort)/v1/ultron/presence"),
+              let body = try? JSONSerialization.data(withJSONObject: ["state": reportedPresence.isEmpty ? "idle" : reportedPresence]) else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        URLSession.shared.dataTask(with: request).resume()
     }
 
     private func evaluate(_ webView: WKWebView, _ script: String) {

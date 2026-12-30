@@ -117,7 +117,8 @@ def load_env() -> None:
         "UV_NO_SYNC": "1",
     }.items():
         os.environ.setdefault(k, v)
-    os.environ["PATH"] += os.pathsep + r"C:\Program Files\eSpeak NG"
+    if IS_WIN:
+        os.environ["PATH"] += os.pathsep + r"C:\Program Files\eSpeak NG"
     try:
         for line in KEYS.read_text(encoding="utf-8-sig").splitlines():
             line = line.strip()
@@ -395,6 +396,8 @@ def stop_services() -> None:
 
 
 def set_autostart(on: bool) -> None:
+    if sys.platform == "darwin":
+        return
     if not IS_WIN:
         if on:
             AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
@@ -421,6 +424,8 @@ def set_autostart(on: bool) -> None:
 
 
 def autostart_on() -> bool:
+    if sys.platform == "darwin":
+        return False
     if not IS_WIN:
         return AUTOSTART.is_file()
     import winreg
@@ -539,6 +544,18 @@ class Mouth:
         return ultron_voice.synth(text, self.s.get("voice") or None)
 
     def _local(self, text: str, gen: int) -> None:
+        if sys.platform == "darwin":
+            say = shutil.which("say") or ("/usr/bin/say" if Path("/usr/bin/say").is_file() else None)
+            if not say:
+                log.warning("macOS say is unavailable")
+                return
+            process = subprocess.Popen([say, text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            while process.poll() is None:
+                if gen != self.gen:
+                    process.terminate()
+                    return
+                time.sleep(0.1)
+            return
         if not IS_WIN:
             espeak = shutil.which("espeak-ng") or shutil.which("espeak")
             if not espeak:
@@ -938,7 +955,24 @@ class Ears:
 
 
 def _find_browser() -> Path | None:
-    """Edge on Windows, else the first Chromium-family browser on PATH."""
+    """Edge on Windows, a Chromium app bundle on macOS, or a browser on Linux."""
+    if sys.platform == "darwin":
+        browsers = (
+            ("Google Chrome", "Google Chrome"),
+            ("Brave Browser", "Brave Browser"),
+            ("Microsoft Edge", "Microsoft Edge"),
+            ("Arc", "Arc"),
+            ("Chromium", "Chromium"),
+        )
+        for root in (Path("/Applications"), Path.home() / "Applications"):
+            for bundle, executable in browsers:
+                app = root / f"{bundle}.app" / "Contents" / "MacOS" / executable
+                try:
+                    if app.is_file():
+                        return app
+                except OSError:
+                    continue
+        return None
     return next(
         (
             p
@@ -1717,10 +1751,11 @@ def main() -> None:
             open_hud()
             time.sleep(3)
         return
-    try:  # draw the orb at real pixels (sharp) instead of letting Windows stretch it
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        pass
+    if IS_WIN:
+        try:  # draw the orb at real pixels (sharp) instead of letting Windows stretch it
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            pass
     load_env()
     open_hud()  # always show the window with the orb, also after a restart
     try:

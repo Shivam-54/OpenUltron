@@ -51,7 +51,7 @@ const INSTAGRAM = 'mrashwathama';
 
 type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
 type Look = 'orb' | 'humanoid';
-type Line = { role: 'user' | 'ultron' | 'system'; text: string; meta?: string };
+type Line = { role: 'user' | 'ultron' | 'system'; text: string; meta?: string; id?: string; ts?: number };
 
 const ACCENTS = {
   ultron: { label: 'Ultron red', c: '#ff2a1f' },
@@ -373,6 +373,23 @@ export function UltronPage() {
     return () => clearTimeout(quiet);
   }, [flying, phase]);
   const [log, setLog] = useState<Line[]>([]);
+  const historyIdsRef = useRef(new Set<string>());
+  const syncSharedHistory = useCallback((entries: Awaited<ReturnType<typeof fetchHistory>>) => {
+    if (!entries.length) return;
+    const unseen = entries.filter((entry) => entry.id && !historyIdsRef.current.has(entry.id));
+    unseen.forEach((entry) => historyIdsRef.current.add(entry.id));
+    if (!unseen.length) return;
+    setLog((current) => {
+      const merged = [...current];
+      for (const entry of unseen) {
+        // A live HUD turn already exists in local state. Mark its server id as
+        // seen instead of appending a second copy after the next history poll.
+        if (merged.some((line) => line.role === entry.role && line.text === entry.text)) continue;
+        merged.push({ role: entry.role, text: entry.text, id: entry.id, ts: entry.ts, meta: entry.from === 'phone' ? 'phone' : undefined });
+      }
+      return merged.length === current.length ? current : merged.slice(-60);
+    });
+  }, []);
   const [errorReport, setErrorReport] = useState<ErrorReportInput | null>(null);
   // Phone app: 'synced' = the PC answers (its brain, voice, history); else 'standalone'.
   const [link, setLinkState] = useState<'pc' | 'synced' | 'standalone'>(onPhone() ? 'standalone' : 'pc');
@@ -395,12 +412,12 @@ export function UltronPage() {
     if (onPhone()) setLinkState(ok ? 'synced' : 'standalone');
     // Shared chat: show where you left off (on the PC or the phone), and remember it.
     const past = await fetchHistory();
-    setLog((l) => (l.length ? l : past.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'phone' ? 'phone' : undefined }))));
+    syncSharedHistory(past);
     const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
     if (!historyRef.current.length)
       historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
     return ok;
-  }, []);
+  }, [syncSharedHistory]);
   useEffect(() => {
     let dead = false;
     void hydrateVault().then(() => {
@@ -595,6 +612,18 @@ export function UltronPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const phaseRef = useRef<Phase>('idle');
+  useEffect(() => {
+    if (onPhone()) return;
+    let alive = true;
+    const pollHistory = async () => {
+      if (phaseRef.current === 'thinking' || phaseRef.current === 'speaking') return;
+      const entries = await fetchHistory(60);
+      if (alive) syncSharedHistory(entries);
+    };
+    void pollHistory();
+    const id = window.setInterval(() => void pollHistory(), 12000);
+    return () => { alive = false; window.clearInterval(id); };
+  }, [syncSharedHistory]);
   const levelRef = useRef(0);
   // What the orb reacts to beyond the phase: effort and tools from the brain's
   // status frames, and one-off beats (performance.now() times).

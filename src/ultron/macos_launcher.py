@@ -18,6 +18,42 @@ API_PORT = 8010
 HUD_PORT = 5180
 HUD_URL = f"http://127.0.0.1:{HUD_PORT}/ultron"
 STOP = threading.Event()
+_INSTANCE_LOCK = None
+
+
+def acquire_instance_lock(path=None) -> bool:
+    """Acquire the per-user overlay lock without waiting for another launcher."""
+    global _INSTANCE_LOCK
+    import fcntl
+    from pathlib import Path
+
+    if _INSTANCE_LOCK is not None:
+        return False
+    lock_path = Path(path) if path is not None else Path.home() / ".openjarvis" / "macos_launcher.lock"
+    handle = None
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = lock_path.open("a+")
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        if handle is not None:
+            handle.close()
+        return False
+    _INSTANCE_LOCK = handle
+    return True
+
+
+def release_instance_lock() -> None:
+    global _INSTANCE_LOCK
+    if _INSTANCE_LOCK is None:
+        return
+    import fcntl
+
+    try:
+        fcntl.flock(_INSTANCE_LOCK.fileno(), fcntl.LOCK_UN)
+    finally:
+        _INSTANCE_LOCK.close()
+        _INSTANCE_LOCK = None
 
 
 def _request(url: str, timeout: float = 1.0) -> tuple[bool, int, bytes]:
@@ -98,6 +134,8 @@ def main() -> int:
     if sys.platform != "darwin":
         print("The macOS launcher requires macOS.", file=sys.stderr)
         return 2
+    if not acquire_instance_lock():
+        return 0
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, lambda _signum, _frame: STOP.set())
 
@@ -154,6 +192,7 @@ def main() -> int:
     finally:
         for process in reversed(owned):
             _stop_owned(process)
+        release_instance_lock()
 
 
 if __name__ == "__main__":

@@ -47,8 +47,8 @@ input::placeholder { color: rgba(238,205,208,.50); }
 body.amber .mic.listening { background: transparent; text-shadow: 0 0 11px #ffb238; box-shadow: none; }
 body.cyan .mic.listening { background: transparent; text-shadow: 0 0 11px #48e4ff; box-shadow: none; }
 @keyframes micPulse { from { opacity: .72; } to { opacity: 1; } }
-#micStatus { display: none; position: absolute; left: 17px; right: 17px; bottom: 2px; overflow: hidden; color: rgba(255,235,238,.62); font-size: 8px; line-height: 10px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
-#replyWrap { display: none; min-height: 0; flex: 1; position: relative; margin-top: 8px; padding: 6px 9px 8px 14px; border: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; color: rgba(255,246,247,.96); font-size: 12px; line-height: 1.5; white-space: normal; text-shadow: 0 1px 8px rgba(0,0,0,.92); }
+#micStatus { display: none; position: static; flex: 0 0 auto; min-width: 0; margin: 1px 14px 0; overflow: hidden; color: rgba(255,235,238,.62); font-size: 8px; line-height: 11px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+#replyWrap { display: none; min-height: 0; flex: 1 1 auto; position: relative; margin-top: 6px; padding: 6px 9px 8px 14px; border: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; color: rgba(255,246,247,.96); font-size: 12px; line-height: 1.5; white-space: normal; text-shadow: 0 1px 8px rgba(0,0,0,.92); }
 #replyWrap::before { content: ""; position: absolute; left: 2px; top: 8px; bottom: 9px; width: 1px; background: linear-gradient(180deg, transparent, rgba(255,64,78,.9) 18%, rgba(255,224,210,.95) 52%, rgba(255,64,78,.8) 82%, transparent); box-shadow: 0 0 7px rgba(255,42,58,.65); }
 body.amber #replyWrap::before { background: linear-gradient(180deg, transparent, rgba(255,178,56,.9) 18%, rgba(255,242,205,.95) 52%, rgba(255,178,56,.8) 82%, transparent); box-shadow: 0 0 7px rgba(255,178,56,.65); }
 body.cyan #replyWrap::before { background: linear-gradient(180deg, transparent, rgba(72,228,255,.9) 18%, rgba(230,252,255,.95) 52%, rgba(72,228,255,.8) 82%, transparent); box-shadow: 0 0 7px rgba(72,228,255,.65); }
@@ -57,7 +57,8 @@ body.cyan #replyWrap::before { background: linear-gradient(180deg, transparent, 
 #replyWrap code { color: #ffd2d6; padding: 1px 4px; border-radius: 4px; background: rgba(255,255,255,.09); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
 body.amber #replyWrap code { color: #ffe1b0; }
 body.cyan #replyWrap code { color: #b5f6ff; }
-body.expanded #replyWrap { display: block; }
+body.expanded #replyWrap { display: flex; flex-direction: column; }
+#reply { min-height: 0; }
 </style>
 </head>
 <body class="orb">
