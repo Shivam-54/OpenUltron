@@ -109,9 +109,7 @@ def _spare_model(url: str, model_id: str, exc: Exception) -> str:
 
 # Direct providers that take reasoning_effort (tested 2026-12-21: without "none",
 # NVIDIA's Nemotron thought for 17 s, used the whole token limit and said nothing).
-_ACCEPT_REASONING_EFFORT = (
-    "integrate.api.nvidia.com", "openrouter.ai", "generativelanguage.googleapis.com"
-)
+_ACCEPT_REASONING_EFFORT = ("integrate.api.nvidia.com", "openrouter.ai")
 
 
 # OpenRouter models that answered 400 to reasoning_effort: asked again without it,

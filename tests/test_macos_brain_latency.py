@@ -16,20 +16,30 @@ class Response:
     def json(self): return self._payload
 
 
-def test_gemini_effort_default_and_reasoning_refusal_cached(monkeypatch):
+def test_gemini_omits_reasoning_effort_and_openrouter_refusal_cached(monkeypatch):
     monkeypatch.setattr(b, "_endpoint", lambda model: ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {"Authorization": "Bearer k"}, "gemini-test"))
-    b._REASONING_EFFORT_REFUSED_MODELS.discard("gemini-test")
     bodies = []
     def post(url, json, **kwargs):
         bodies.append(dict(json))
-        return Response(400, text="unsupported reasoning_effort") if len(bodies) == 1 else Response(payload={"choices": [{"message": {"content": "ok"}}]})
+        return Response(payload={"choices": [{"message": {"content": "ok"}}]})
     monkeypatch.setattr(b.httpx, "post", post)
     out = b._chat([{"role": "user", "content": "hi"}], tools=False)
     assert out["content"] == "ok"
-    assert ["reasoning_effort" in body for body in bodies] == [True, False]
-    assert bodies[0]["reasoning_effort"] == "none"
-    assert not b._accepts_reasoning_effort("https://generativelanguage.googleapis.com", {"Authorization": "Bearer k"}, "gemini-test")
-    b._REASONING_EFFORT_REFUSED_MODELS.discard("gemini-test")
+    assert ["reasoning_effort" in body for body in bodies] == [False]
+
+    monkeypatch.setattr(b, "_endpoint", lambda model: ("https://openrouter.ai/api/v1/chat/completions", {"Authorization": "Bearer k"}, "or-test"))
+    b._REASONING_EFFORT_REFUSED_MODELS.discard("or-test")
+    or_bodies = []
+    def or_post(url, json, **kwargs):
+        or_bodies.append(dict(json))
+        return Response(400, text="unsupported reasoning_effort") if len(or_bodies) == 1 else Response(payload={"choices": [{"message": {"content": "ok"}}]})
+    monkeypatch.setattr(b.httpx, "post", or_post)
+    out = b._chat([{"role": "user", "content": "hi"}], tools=False)
+    assert out["content"] == "ok"
+    assert ["reasoning_effort" in body for body in or_bodies] == [True, False]
+    assert or_bodies[0]["reasoning_effort"] == "none"
+    assert not b._accepts_reasoning_effort("https://openrouter.ai/api/v1/chat/completions", {"Authorization": "Bearer k"}, "or-test")
+    b._REASONING_EFFORT_REFUSED_MODELS.discard("or-test")
 
 
 def _instant(monkeypatch, platform, said):
