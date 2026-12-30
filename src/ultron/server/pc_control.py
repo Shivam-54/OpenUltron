@@ -211,6 +211,22 @@ _LINUX_ALIASES = {
     "visual studio code": _VS_CODE,
 }
 _FILE_MANAGER = {"files", "file explorer", "explorer", "file manager"}
+_MAC_APP_ALIASES = {
+    "vs code": "visual studio code",
+    "vscode": "visual studio code",
+    "code": "visual studio code",
+    "visual studio code": "visual studio code",
+    "mac finder": "finder",
+    "file manager": "finder",
+}
+_MAC_OPEN_NAMES = {
+    "safari": "Safari",
+    "spotify": "Spotify",
+    "claude": "Claude",
+    "visual studio code": "Visual Studio Code",
+    "finder": "Finder",
+    "terminal": "Terminal",
+}
 # Never closed on Linux: the desktop itself, and programs that run many other things.
 _LINUX_PROTECTED = re.compile(
     r"systemd|plasmashell|kwin.*|gnome-shell|xorg|xwayland|sway|hyprland"
@@ -460,6 +476,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         key = re.sub(
             r"^(the|my)\s+|\s+(browser|app|application|program)$", "", target.lower()
         ).strip()
+        if _MAC:
+            key = _MAC_APP_ALIASES.get(key, key)
         # Already open? Bring it forward rather than start one more copy each time.
         if not re.search(r"\bnew\b|\banother\b", said, re.I) and (
             hwnd := _running(key)
@@ -496,6 +514,19 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if hit:
             open_path(str(hit))  # noqa: S606 -- a Start Menu shortcut / installed app
             return f"Opened {hit.stem}."
+        if _MAC and key in _MAC_OPEN_NAMES:
+            try:
+                opened = subprocess.run(
+                    ["open", "-a", _MAC_OPEN_NAMES[key]],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                opened = None
+            if opened is not None and opened.returncode == 0:
+                return f"Opened {_MAC_OPEN_NAMES[key]}."
         return f"I couldn't find an app called {target} on this PC."
 
     if name == "open_website":
@@ -534,7 +565,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         }
 
     if name == "system_status":
-        disk = shutil.disk_usage("C:\\")
+        disk = shutil.disk_usage("/" if (_MAC or _LINUX) else "C:\\")
         mem = psutil.virtual_memory()
         # ponytail: rank by memory only; timing CPU per process took ~10 s on
         # this laptop. Overall CPU % is still reported.
@@ -614,6 +645,29 @@ def execute(action: str, args: dict[str, Any]) -> str:
         return f"Opened {urlparse(args['url']).hostname}."
 
     if action == "close_app":
+        if _MAC:
+            requested = str(args["name"]).strip()
+            normalized = re.sub(r"^(the|my)\s+|\s+(app|application|program)$", "", requested.lower()).strip()
+            app_name = _MAC_OPEN_NAMES.get(_MAC_APP_ALIASES.get(normalized, normalized), requested)
+            try:
+                result = subprocess.run(
+                    ["osascript", "-e", "on run argv\ntell application (item 1 of argv) to quit\nend run", app_name],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                result = None
+            if result is not None and result.returncode == 0:
+                return f"Asked {app_name} to quit."
+            procs = _match_processes(requested)
+            for process in procs:
+                try:
+                    process.terminate()
+                except psutil.Error:
+                    pass
+            return f"Asked {app_name} to quit; used process fallback where available."
         procs = _match_processes(args["name"])
         for p in procs:
             try:

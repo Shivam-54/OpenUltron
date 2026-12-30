@@ -21,6 +21,9 @@ from ultron import languages
 VOICE = os.environ.get("ULTRON_VOICE", "en-US-ChristopherNeural")
 PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
 RATE = os.environ.get("ULTRON_RATE", "-6%")
+VISION_VOICE = os.environ.get("VISION_VOICE", "en-GB-RyanNeural")
+VISION_PITCH = os.environ.get("VISION_PITCH", "+0Hz")
+VISION_RATE = os.environ.get("VISION_RATE", "-2%")
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
 HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", languages.get("hi")["tts_voice"])
 # Hindi in Latin letters ("haan sir, koi aur baat") too: the model often writes it that
@@ -89,39 +92,49 @@ def warm() -> None:
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
-def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
-    """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet
-    (Edge TTS), about a second: short lines it says often ("Done.") are kept."""
+def synth(
+    text: str, voice: str | None = None, persona: str = "ultron"
+) -> tuple[np.ndarray, int]:
+    """Text -> (mono float32 audio, sample rate). Needs internet (Edge TTS), about
+    a second: short lines it says often ("Done.") are kept. Vision uses a clean
+    British voice without the metallic Ultron effect."""
+    key = "vision" if str(persona).strip().lower() == "vision" else "ultron"
     if len(text) <= 60:
-        return _short(text, voice)
-    return _synth(text, voice)
+        return _short(text, voice, key)
+    return _synth(text, voice, key)
 
 
 @functools.lru_cache(maxsize=64)
-def _short(text: str, voice: str | None) -> tuple[np.ndarray, int]:
-    audio, sr = _synth(text, voice)
+def _short(text: str, voice: str | None, persona: str) -> tuple[np.ndarray, int]:
+    audio, sr = _synth(text, voice, persona)
     audio.flags.writeable = False  # shared by every later caller
     return audio, sr
 
 
-def _synth(text: str, voice: str | None) -> tuple[np.ndarray, int]:
+def _synth(text: str, voice: str | None, persona: str) -> tuple[np.ndarray, int]:
     import edge_tts
     import soundfile as sf
+
+    is_vision = persona == "vision"
+    default_voice = VISION_VOICE if is_vision else VOICE
+    chosen_rate = VISION_RATE if is_vision else RATE
+    chosen_pitch = VISION_PITCH if is_vision else PITCH
 
     async def grab() -> bytes:
         buf = b""
         async for chunk in edge_tts.Communicate(
             text,
-            HINDI_VOICE if is_hindi(text) else voice or VOICE,
-            rate=RATE,
-            pitch=PITCH,
+            HINDI_VOICE if is_hindi(text) else voice or default_voice,
+            rate=chosen_rate,
+            pitch=chosen_pitch,
         ).stream():
             if chunk["type"] == "audio":
                 buf += chunk["data"]
         return buf
 
     data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
-    return fx(trim(data, sr), sr), sr
+    trimmed = trim(data, sr)
+    return fx(trimmed, sr, 0.0 if is_vision else None), sr
 
 
 def wav_bytes(

@@ -2377,7 +2377,13 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 if live and "page open in the user's" in live
                 else "desktop_elements first to see the screen"
             )
-            + "); never say it's done without a tool doing it.",
+            + "); never say it's done without a tool doing it."
+            + (
+                " Active persona: you are Vision, never call yourself Ultron; "
+                "answer in Vision's calm, analytical voice while using the available tools."
+                if conv.endswith("-vision")
+                else ""
+            ),
         }
     )
     nudged = shown = checked = False
@@ -2879,16 +2885,18 @@ def _ultron_version() -> str:
 
 class _SpeakRequest(BaseModel):
     text: str = Field(max_length=1500)
+    persona: str = "ultron"
 
 
 @ultron_router.post("/v1/ultron/speak")
 def ultron_speak(req: _SpeakRequest, request: Request) -> Response:
-    """Ultron's voice for the HUD: Edge neural voice + metallic effect, as WAV."""
+    """Ultron or Vision's voice for the HUD and overlay: Edge neural voice as WAV."""
     _check(request, json_body=True)
     from ultron import ultron_voice
 
+    persona_key = "vision" if req.persona.strip().lower() == "vision" else "ultron"
     try:
-        audio, sr = ultron_voice.synth(req.text)
+        audio, sr = ultron_voice.synth(req.text, persona=persona_key)
     except Exception as exc:
         logger.warning("Ultron voice failed: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="voice unavailable") from exc

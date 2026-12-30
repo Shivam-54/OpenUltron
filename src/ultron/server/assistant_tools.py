@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -665,20 +666,74 @@ def _show(p: Path) -> str:
 
 
 def _clipboard() -> str:
-    r = subprocess.run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=10,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    command = ["pbpaste"] if sys.platform == "darwin" else [
+        "powershell",
+        "-NoProfile",
+        "-Command",
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw",
+    ]
+    try:
+        r = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+            **({} if sys.platform == "darwin" else {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
     return (r.stdout or "").strip()
+
+
+def _mac_osascript(script: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            ["osascript", "-e", script], capture_output=True, text=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return subprocess.CompletedProcess(["osascript", "-e", script], 127, "", "osascript unavailable")
+
+
+def _mac_media(action: str, level: Any = None) -> str:
+    if action == "set_volume":
+        try:
+            value = max(0, min(int(level or 0), 100))
+        except (TypeError, ValueError):
+            return "Choose a volume from 0 to 100."
+        result = _mac_osascript(f"set volume output volume {value}")
+        return f"Volume set to {value}%." if result.returncode == 0 else "I couldn't change the volume."
+    if action in ("volume_up", "volume_down"):
+        current = _mac_osascript("output volume of (get volume settings)")
+        try:
+            value = int(current.stdout.strip())
+        except (AttributeError, ValueError):
+            return "I couldn't read the current volume."
+        value = max(0, min(100, value + (10 if action == "volume_up" else -10)))
+        result = _mac_osascript(f"set volume output volume {value}")
+        return f"Volume set to {value}%." if result.returncode == 0 else "I couldn't change the volume."
+    if action == "mute":
+        script = "set volume output muted (not (output muted of (get volume settings)))"
+        result = _mac_osascript(script)
+        return "Toggled mute." if result.returncode == 0 else "I couldn't toggle mute."
+    commands = {"play_pause": "playpause", "next": "next track", "previous": "previous track", "stop": "stop"}
+    command = commands.get(action)
+    if command is None:
+        return f"Unknown media action {action}."
+    script = (
+        'if application "Spotify" is running then\n'
+        f'  tell application "Spotify" to {command}\n  return "Spotify"\n'
+        'else if application "Music" is running then\n'
+        f'  tell application "Music" to {command}\n  return "Apple Music"\n'
+        'else\n  return ""\nend if'
+    )
+    result = _mac_osascript(script)
+    player = result.stdout.strip()
+    if result.returncode != 0:
+        return "I couldn't control the music player."
+    if not player:
+        return "Neither Spotify nor Apple Music is running."
+    return f"Sent {action.replace('_', ' ')} to {player}."
 
 
 # -- dispatcher ------------------------------------------------------------------------
@@ -838,6 +893,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "media_control":
         action = str(args.get("action", "")).lower().replace(" ", "_").replace("-", "_")
+        if sys.platform == "darwin":
+            return _mac_media(action, args.get("level"))
         if action == "set_volume":
             level = max(0, min(int(args.get("level") or 0), 100))
             _tap(_VK["volume_down"], 50)  # to 0, then up in 2% steps
@@ -924,7 +981,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 "action": "open_file",
                 "args": {"path": str(p)},
             }
-        open_path(str(p))  # a non-executable file the user searched for
+        if sys.platform == "darwin":
+            subprocess.run(["open", str(p)], check=False)
+        else:
+            open_path(str(p))  # a non-executable file the user searched for
         return f"Opened {p.name}."
 
     if name == "read_clipboard":
@@ -934,6 +994,12 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return _untrusted("the clipboard", text or "(the clipboard has no text)")
 
     if name == "lock_pc":
+        if sys.platform == "darwin":
+            return {
+                "confirm": "I'm about to lock this Mac. Say yes to lock it, or cancel.",
+                "action": "lock_pc",
+                "args": {},
+            }
         ctypes.windll.user32.LockWorkStation()
         return "PC locked."
 
@@ -958,8 +1024,30 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 def execute(action: str, args: dict[str, Any]) -> str:
     """Run an action the user approved."""
     if action == "open_file":
-        open_path(args["path"])  # approved by the user
+        if sys.platform == "darwin":
+            subprocess.run(["open", str(args["path"])], check=False)
+        else:
+            open_path(args["path"])  # approved by the user
         return f"Opened {Path(args['path']).name}."
+    if action == "lock_pc":
+        if sys.platform == "darwin":
+            try:
+                result = subprocess.run(
+                    ["pmset", "displaysleepnow"], capture_output=True, text=True, timeout=10, check=False
+                )
+            except (OSError, subprocess.SubprocessError):
+                result = subprocess.CompletedProcess(["pmset", "displaysleepnow"], 127, "", "pmset unavailable")
+            if result.returncode != 0:
+                fallback = "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession"
+                try:
+                    result = subprocess.run(
+                        [fallback, "-suspend"], capture_output=True, text=True, timeout=10, check=False
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    return "I couldn't lock the Mac."
+            return "Mac locked." if result.returncode == 0 else "I couldn't lock the Mac."
+        ctypes.windll.user32.LockWorkStation()
+        return "PC locked."
     if action == "move_file":
         src = Path(args["path"])
         dest = _HOME / args["to"] / src.name
