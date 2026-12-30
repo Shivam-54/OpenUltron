@@ -10,15 +10,20 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
 body { color: #fff4f5; }
 #neural { transition: filter 0.55s ease; }
 #orbStage, #neural { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: transparent; }
-#neural { filter: drop-shadow(0 0 2px rgba(255, 115, 92, 0.95)) drop-shadow(0 0 6px rgba(255, 34, 52, 0.88)) drop-shadow(0 0 15px rgba(230, 12, 36, 0.58)); }
-body.amber #neural { filter: drop-shadow(0 0 2px rgba(255, 225, 140, 0.92)) drop-shadow(0 0 7px rgba(255, 158, 35, 0.82)) drop-shadow(0 0 16px rgba(196, 83, 8, 0.56)); }
-body.cyan #neural { filter: drop-shadow(0 0 4px rgba(56, 224, 255, 0.72)) drop-shadow(0 0 11px rgba(0, 150, 255, 0.36)); }
-#console { display: none; position: absolute; inset: 0; padding: 10px 14px 12px; background: transparent; overflow: hidden; }
-#seam { position: absolute; top: 0; left: 10%; right: 10%; height: 1px; background: linear-gradient(90deg, transparent, rgba(255, 88, 96, 0.92), rgba(255, 224, 210, 0.95), rgba(255, 88, 96, 0.92), transparent); transform: scaleX(0.05); opacity: 0; pointer-events: none; }
+#orbStage::before { content: ""; position: absolute; inset: 3%; pointer-events: none; background: radial-gradient(ellipse at 50% 49%, rgba(18, 3, 7, .52) 0%, rgba(18, 3, 7, .31) 34%, rgba(18, 3, 7, .12) 53%, rgba(18, 3, 7, 0) 70%); }
+#neural { filter: drop-shadow(0 0 3px rgba(255, 135, 112, 1)) drop-shadow(0 0 8px rgba(255, 34, 52, 0.96)) drop-shadow(0 0 18px rgba(230, 12, 36, 0.68)); }
+body.amber #neural { filter: drop-shadow(0 0 3px rgba(255, 235, 170, 1)) drop-shadow(0 0 9px rgba(255, 158, 35, 0.9)) drop-shadow(0 0 18px rgba(196, 83, 8, 0.64)); }
+body.cyan #neural { filter: drop-shadow(0 0 5px rgba(56, 224, 255, 0.82)) drop-shadow(0 0 13px rgba(0, 150, 255, 0.48)); }
+#console { display: none; position: absolute; inset: 0; padding: 10px 14px 12px; background: radial-gradient(ellipse at 50% 48%, rgba(10, 5, 9, .62) 0%, rgba(10, 5, 9, .42) 42%, rgba(10, 5, 9, .16) 66%, rgba(10, 5, 9, 0) 84%); overflow: hidden; }
+#seam { position: absolute; top: 66px; left: 7%; right: 7%; height: 1px; background: linear-gradient(90deg, transparent, rgba(255, 88, 96, 0.92), rgba(255, 224, 210, 0.98), rgba(255, 88, 96, 0.92), transparent); transform: scaleX(0.02); transform-origin: center; opacity: 0; filter: drop-shadow(0 0 4px rgba(255, 42, 58, .8)); pointer-events: none; }
 body.amber #seam { background: linear-gradient(90deg, transparent, rgba(255, 178, 56, 0.92), rgba(255, 245, 200, 0.95), rgba(255, 178, 56, 0.92), transparent); }
 body.cyan #seam { background: linear-gradient(90deg, transparent, rgba(72, 228, 255, 0.92), rgba(230, 252, 255, 0.95), rgba(72, 228, 255, 0.92), transparent); }
 @keyframes seamSweep { 0% { transform: scaleX(0.04); opacity: 0; } 28% { transform: scaleX(0.85); opacity: 1; } 100% { transform: scaleX(1.0); opacity: 0.22; } }
 #console.reveal #seam { animation: seamSweep 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+body.drawer #console:focus-within #seam { opacity: .9; }
+body.drawer #console:has(#prompt:not(:placeholder-shown)) #seam { opacity: .72; }
+body.drawer #console:has(.mic.listening) #seam { opacity: 1; animation: filamentBreath 1.15s ease-in-out infinite alternate; }
+@keyframes filamentBreath { from { filter: drop-shadow(0 0 3px currentColor); opacity: .55; } to { filter: drop-shadow(0 0 8px currentColor); opacity: 1; } }
 body.orb #orbStage { display: block; } body.orb #console { display: none; }
 body.drawer #orbStage { display: none; } body.drawer #console { display: flex; flex-direction: column; }
 .head { height: 17px; display: flex; align-items: center; gap: 7px; flex: 0 0 auto; color: rgba(255,235,238,.86); font-size: 9px; font-weight: 700; letter-spacing: 1.65px; }
@@ -29,22 +34,24 @@ body.cyan .led { background: #4beaff; box-shadow: 0 0 9px #32dfff; }
 .spacer { flex: 1; }
 .icon { appearance: none; border: 0; outline: 0; background: transparent; color: rgba(255,235,238,.58); font-size: 16px; line-height: 16px; padding: 0 1px; cursor: pointer; }
 .icon:hover { color: #fff; }
-form { margin-top: 5px; height: 34px; flex: 0 0 34px; display: flex; align-items: center; gap: 5px; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; background: rgba(255,255,255,.06); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
-form:focus-within { border-color: rgba(255,65,82,.48); box-shadow: 0 0 12px rgba(255,40,60,.13), inset 0 1px 0 rgba(255,255,255,.08); }
-body.amber form:focus-within { border-color: rgba(255,188,86,.48); box-shadow: 0 0 12px rgba(255,160,46,.13), inset 0 1px 0 rgba(255,255,255,.08); }
-body.cyan form:focus-within { border-color: rgba(75,234,255,.48); box-shadow: 0 0 12px rgba(50,190,255,.13), inset 0 1px 0 rgba(255,255,255,.08); }
-input { flex: 1; min-width: 0; height: 100%; padding: 0 10px; border: 0; outline: 0; background: transparent; color: #fff7f8; font: 12px -apple-system, BlinkMacSystemFont, sans-serif; }
+form { margin-top: 5px; height: 34px; flex: 0 0 34px; display: flex; align-items: center; gap: 5px; border: 0; border-radius: 0; background: transparent; box-shadow: none; position: relative; z-index: 1; }
+form:focus-within { border: 0; box-shadow: none; }
+body.amber form:focus-within, body.cyan form:focus-within { border: 0; box-shadow: none; }
+input { flex: 1; min-width: 0; height: 100%; padding: 0 10px; border: 0; outline: 0; background: transparent; color: #fff7f8; font: 12px -apple-system, BlinkMacSystemFont, sans-serif; text-shadow: 0 1px 8px rgba(0,0,0,.85); }
 input::placeholder { color: rgba(238,205,208,.50); }
-.send { width: 28px; height: 28px; margin-right: 3px; border: 0; border-radius: 8px; color: #ffe5e7; background: rgba(255,255,255,.08); cursor: pointer; font-size: 15px; }
-.send:hover { background: rgba(255,42,58,.32); }
-.mic, .stop { width: 27px; height: 27px; flex: 0 0 27px; padding: 0; border: 0; border-radius: 8px; color: rgba(255,242,244,.76); background: rgba(255,255,255,.055); cursor: pointer; font-size: 13px; }
-.mic:hover, .stop:hover { background: rgba(255,255,255,.12); color: #fff; }
-.mic.listening { color: #fff; background: rgba(255,55,75,.34); box-shadow: 0 0 10px rgba(255,48,70,.34); animation: micPulse 1s ease-in-out infinite alternate; }
-body.amber .mic.listening { background: rgba(255,178,56,.28); box-shadow: 0 0 10px rgba(255,178,56,.3); }
-body.cyan .mic.listening { background: rgba(72,228,255,.24); box-shadow: 0 0 10px rgba(72,228,255,.28); }
+.send { width: 28px; height: 28px; margin-right: 3px; padding: 0; border: 0; border-radius: 0; color: #ffe5e7; background: transparent; text-shadow: 0 0 8px rgba(255,42,58,.75); cursor: pointer; font-size: 18px; }
+.send:hover { color: #fff; text-shadow: 0 0 12px currentColor; transform: translateY(-1px); }
+.mic, .stop { width: 27px; height: 27px; flex: 0 0 27px; padding: 0; border: 0; border-radius: 0; color: rgba(255,242,244,.76); background: transparent; text-shadow: 0 0 7px rgba(255,42,58,.42); cursor: pointer; font-size: 13px; }
+.mic:hover, .stop:hover { background: transparent; color: #fff; text-shadow: 0 0 11px currentColor; }
+.mic.listening { color: #fff; background: transparent; text-shadow: 0 0 11px #ff3047; box-shadow: none; animation: micPulse 1s ease-in-out infinite alternate; }
+body.amber .mic.listening { background: transparent; text-shadow: 0 0 11px #ffb238; box-shadow: none; }
+body.cyan .mic.listening { background: transparent; text-shadow: 0 0 11px #48e4ff; box-shadow: none; }
 @keyframes micPulse { from { opacity: .72; } to { opacity: 1; } }
 #micStatus { display: none; position: absolute; left: 17px; right: 17px; bottom: 2px; overflow: hidden; color: rgba(255,235,238,.62); font-size: 8px; line-height: 10px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
-#replyWrap { display: none; min-height: 0; flex: 1; margin-top: 8px; padding: 8px 9px; border-top: 1px solid rgba(255,255,255,.10); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; color: rgba(255,246,247,.94); font-size: 12px; line-height: 1.5; white-space: normal; }
+#replyWrap { display: none; min-height: 0; flex: 1; position: relative; margin-top: 8px; padding: 6px 9px 8px 14px; border: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; color: rgba(255,246,247,.96); font-size: 12px; line-height: 1.5; white-space: normal; text-shadow: 0 1px 8px rgba(0,0,0,.92); }
+#replyWrap::before { content: ""; position: absolute; left: 2px; top: 8px; bottom: 9px; width: 1px; background: linear-gradient(180deg, transparent, rgba(255,64,78,.9) 18%, rgba(255,224,210,.95) 52%, rgba(255,64,78,.8) 82%, transparent); box-shadow: 0 0 7px rgba(255,42,58,.65); }
+body.amber #replyWrap::before { background: linear-gradient(180deg, transparent, rgba(255,178,56,.9) 18%, rgba(255,242,205,.95) 52%, rgba(255,178,56,.8) 82%, transparent); box-shadow: 0 0 7px rgba(255,178,56,.65); }
+body.cyan #replyWrap::before { background: linear-gradient(180deg, transparent, rgba(72,228,255,.9) 18%, rgba(230,252,255,.95) 52%, rgba(72,228,255,.8) 82%, transparent); box-shadow: 0 0 7px rgba(72,228,255,.65); }
 #replyWrap::-webkit-scrollbar { width: 5px; } #replyWrap::-webkit-scrollbar-thumb { background: rgba(255,255,255,.22); border-radius: 5px; }
 #replyWrap p { margin: 2px 0 7px; } #replyWrap ul { margin: 3px 0 7px; padding-left: 17px; } #replyWrap li { margin: 2px 0; }
 #replyWrap code { color: #ffd2d6; padding: 1px 4px; border-radius: 4px; background: rgba(255,255,255,.09); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -97,7 +104,7 @@ body.expanded #replyWrap { display: block; }
   window.setExpanded = (value) => { document.body.classList.toggle('expanded', !!value); };
   window.setTheme = (value) => { theme = ['crimson', 'amber', 'cyan'].includes(value) ? value : 'crimson'; document.body.classList.toggle('amber', theme === 'amber'); document.body.classList.toggle('cyan', theme === 'cyan'); const isVision = theme !== 'crimson'; const brand = document.getElementById('brand'); if (brand) brand.textContent = isVision ? 'VISION // MIND STONE' : 'ULTRON // NEURAL LINK'; const promptField = document.getElementById('prompt'); if (promptField) promptField.placeholder = isVision ? 'Ask Vision...' : 'Ask Ultron...'; updateLed(); };
   window.setPointer = (x, y, active) => { pointerTargetX = active ? Math.max(-1, Math.min(1, Number(x) || 0)) : 0; pointerTargetY = active ? Math.max(-1, Math.min(1, Number(y) || 0)) : 0; };
-  window.triggerMorph = (nextTheme) => { const target = nextTheme === 'amber' ? 'amber' : 'crimson'; const active = morph ? morph.to : theme; if (target === active) return; morph = { from: active, to: target, started: performance.now() }; };
+  window.triggerMorph = (nextTheme) => { const target = ['crimson', 'amber', 'cyan'].includes(nextTheme) ? nextTheme : 'crimson'; const active = morph ? morph.to : theme; if (target === active) return; morph = { from: active, to: target, started: performance.now() }; };
   window.setDrawerOpen = (opening) => { openAnim = { from: openAmount, to: opening ? 1 : 0, started: performance.now(), duration: opening ? 640 : 520 }; };
   window.triggerOpenPulse = (opening) => window.setDrawerOpen(opening);
   window.triggerDrawerReveal = () => { const c = document.getElementById('console'); if (!c) return; c.classList.remove('reveal'); void c.offsetWidth; c.classList.add('reveal'); };
@@ -214,7 +221,7 @@ body.expanded #replyWrap { display: block; }
       const a = (i / 96) * Math.PI * 2;
       const r = rBase + (rand() - 0.5) * 0.003;
       const p = [Math.cos(a) * r, Math.sin(a) * r, (rand() - 0.5) * 0.008];
-      if (prev && rand() > 0.025) pushLine(prev, p, ring === 0 ? 0.82 : 0.48, 0.0);
+      if (prev && rand() > 0.025) pushLine(prev, p, ring === 0 ? 0.88 : 0.52, 0.0);
       prev = p;
     }
   }
@@ -233,7 +240,7 @@ body.expanded #replyWrap { display: block; }
         const p = [Math.cos(baseAngle) * r - Math.sin(baseAngle) * offset,
           Math.sin(baseAngle) * r + Math.cos(baseAngle) * offset,
           t * tiltZ + (rand() - 0.5) * 0.004];
-        if (prev) pushLine(prev, p, 0.64 - t * 0.24, 1.0);
+        if (prev) pushLine(prev, p, 0.68 - t * 0.22, 1.0);
         prev = p;
       }
     }
@@ -313,7 +320,7 @@ body.expanded #replyWrap { display: block; }
   }
 
   // 6. Sparse, pin-sharp nodes: no particles in the central aperture.
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 420; i++) {
     const u = rand() * 2 - 1;
     const a = rand() * Math.PI * 2;
     const rad = i < 220 ? 0.72 + rand() * 0.24 : 0.50 + rand() * 0.20;
@@ -321,6 +328,88 @@ body.expanded #replyWrap { display: block; }
     const p = [Math.cos(a) * sq * rad, u * rad * (0.88 + 0.12 * rand()), Math.sin(a) * sq * rad];
     if (noise3(p[0] * 2.7, p[1] * 2.7, p[2] * 2.7) < -0.18 && rand() > 0.32) continue;
     pushPt(p, 0.24 + rand() * 0.36, 1.0 + rand() * 0.65, 3.0);
+  }
+
+  // Freeze the existing Stark-lab Ultron architecture as its own immutable buffers.
+  const ultronLineVerts = lineVerts;
+  const ultronPointVerts = pointVerts;
+
+  // Vision's disciplined Mind Stone geometry uses the same interleaved vertex format.
+  const visionLineVerts = [];
+  const visionPointVerts = [];
+  const visionLine = (a, b, energy, group) => visionLineVerts.push(
+    a[0], a[1], a[2], energy, 1, group, b[0], b[1], b[2], energy, 1, group
+  );
+  const visionPoint = (p, energy, size, group) => visionPointVerts.push(p[0], p[1], p[2], energy, size, group);
+  const stone = [
+    [0, 0.265, 0], [0, -0.265, 0], [0.225, 0, 0], [-0.225, 0, 0],
+    [0, 0, 0.225], [0, 0, -0.225]
+  ];
+  const stoneEdges = [[0,2],[0,3],[0,4],[0,5],[1,2],[1,3],[1,4],[1,5],[2,4],[4,3],[3,5],[5,2]];
+  for (const [a, b] of stoneEdges) visionLine(stone[a], stone[b], 0.82, 0);
+  for (const p of stone) visionPoint(p, 0.96, 2.1, 0);
+  for (const p of [[0,0.13,0],[0,-0.13,0],[0.11,0,0],[-0.11,0,0],[0,0,0.11],[0,0,-0.11]]) visionPoint(p, 0.38, 1.15, 0);
+
+  // Inner molecular constellation suspended around the Mind Stone crystal (clear breathing air at r < 0.34).
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const shells = [[0.42, 64, 1], [0.58, 128, 2], [0.71, 168, 2]];
+  for (const [baseR, count, grp] of shells) {
+    const shellPts = [];
+    for (let i = 0; i < count; i++) {
+      const y = 1 - 2 * (i + 0.5) / count;
+      const rXZ = Math.sqrt(Math.max(0, 1 - y * y));
+      const a = i * goldenAngle + baseR * 5.0;
+      const jitter = 1.0 + 0.045 * Math.sin(i * 3.17 + baseR * 11.0);
+      const r = baseR * jitter;
+      const p = [Math.cos(a) * rXZ * r, y * r, Math.sin(a) * rXZ * r];
+      shellPts.push(p);
+      visionPoint(p, 0.30 + 0.28 * (0.5 + 0.5 * Math.sin(i * 2.13 + baseR * 7.0)), grp === 1 ? 1.35 : 1.0 + (i % 3) * 0.22, grp);
+    }
+    const maxDistSq = baseR < 0.5 ? 0.048 : (baseR < 0.65 ? 0.042 : 0.036);
+    for (let i = 0; i < shellPts.length; i++) {
+      const nearest = [];
+      for (let j = 0; j < shellPts.length; j++) {
+        if (i === j) continue;
+        const a = shellPts[i], b = shellPts[j];
+        const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+        nearest.push([dx * dx + dy * dy + dz * dz, j]);
+      }
+      nearest.sort((a, b) => a[0] - b[0]);
+      for (const [dSq, j] of nearest.slice(0, 2)) {
+        if (j > i && dSq < maxDistSq) visionLine(shellPts[i], shellPts[j], grp === 1 ? 0.26 : 0.19, grp);
+      }
+    }
+  }
+  // Six crisp radial synaptic tethers linking the Mind Stone tips to the inner molecular shell.
+  for (const tip of stone) {
+    const dir = Math.hypot(tip[0], tip[1], tip[2]) || 1;
+    const start = [tip[0] * 1.18, tip[1] * 1.18, tip[2] * 1.18];
+    const end = [tip[0] / dir * 0.42, tip[1] / dir * 0.42, tip[2] / dir * 0.42];
+    visionLine(start, end, 0.36, 1);
+  }
+
+  // Three clean celestial armillary rings positioned OUTSIDE the molecular cloud with degree ticks.
+  const armillary = [
+    [0.82, 0.28, 0.0, 0.16],
+    [0.90, -0.34, 0.22, -0.20],
+    [0.97, 0.12, -0.26, 0.08]
+  ];
+  for (let ring = 0; ring < armillary.length; ring++) {
+    const [radius, rx, ry, rz] = armillary[ring];
+    let previous = null;
+    for (let i = 0; i <= 216; i++) {
+      const angle = i / 216 * Math.PI * 2;
+      const p = rotVec([Math.cos(angle) * radius, Math.sin(angle) * radius, 0], rx, ry, rz);
+      if (previous) visionLine(previous, p, ring === 1 ? 0.46 : 0.36, 3);
+      if (i % 9 === 0) {
+        const major = i % 27 === 0;
+        const tickLen = major ? 0.036 : 0.017;
+        const tick = rotVec([Math.cos(angle) * (radius + tickLen), Math.sin(angle) * (radius + tickLen), 0], rx, ry, rz);
+        visionLine(p, tick, major ? 0.48 : 0.26, 3);
+        if (major) visionPoint(tick, 0.56, 1.35, 3);
+      }
+      previous = p;
+    }
   }
 
   // Shaders with true Cinema Depth-of-Field (DoF) Bokeh + Data Pulses
@@ -345,6 +434,7 @@ body.expanded #replyWrap { display: block; }
     varying float vPulse;
     varying float vMorphAlpha;
     varying float vMorphHot;
+    varying float vDepth;
 
     mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
     float easeOutCubic(float x) { float inv = 1.0 - clamp(x, 0.0, 1.0); return 1.0 - inv * inv * inv; }
@@ -356,25 +446,8 @@ body.expanded #replyWrap { display: block; }
       float origR = length(aPos);
       float angNorm = fract(atan(aPos.y, aPos.x + 0.0001) / 6.2831853 + 1.0);
 
-      // Differential counter-rotation by structural layer (keeps core alive inside moving shells)
-      if (aGroup < 0.5) {
-        p.xy *= rot(t * 0.25);
-        p.yz *= rot(sin(t * 0.22) * 0.18);
-      } else if (aGroup < 1.5) {
-        p.xz *= rot(t * 0.16);
-        p.yz *= rot(sin(t * 0.18) * 0.22 + 0.22);
-      } else if (aGroup < 2.5) {
-        p.xz *= rot(-t * 0.22);
-        p.xy *= rot(t * 0.09);
-      } else {
-        p.xz *= rot(t * 0.13);
-        p.yz *= rot(cos(t * 0.14) * 0.26 + 0.16);
-      }
-
-      // Restrained cursor parallax; the iris itself leans gently toward the pointer.
-      p.yz *= rot(uPointer.x * 0.20);
-      p.xz *= rot(-uPointer.y * 0.20);
-      if (aGroup < 0.5) p.xy += uPointer * 0.014;
+      // Step 1: Pure straight-vertical 360 spin (zero tilt); front sweeps left-to-right around Y.
+      p.xz *= rot(-t * 0.52);
 
       // 5-Act Death -> Singularity -> Rebirth transition (coherent layer staging, zero line spaghetti)
       float morphAlpha = 1.0;
@@ -383,7 +456,7 @@ body.expanded #replyWrap { display: block; }
       if (uMorph > 0.0001 && uMorph < 0.9999) {
         float m = uMorph;
         if (uIsPoints > 0.5) {
-          // 300 nodes: detach gently like dying sparks, spiral into newborn core, then radiate back into orbit
+          // 420 nodes: detach gently like dying sparks, spiral into newborn core, then radiate back into orbit
           float seedA = sin(dot(aPos, vec3(12.9898, 78.233, 37.719))) * 43758.5453;
           float h1 = fract(seedA);
           float h2 = fract(seedA * 1.37 + 0.31);
@@ -516,6 +589,15 @@ body.expanded #replyWrap { display: block; }
         : 1.0 + 0.018 * sin(uTime * 1.4 + r * 3.0);
       p *= speakWave;
 
+      // Step 2: Face-up (~20 deg) pitch with equator sweeping upward-right (↗ North-East, ~26 deg).
+      p.yz *= rot(-0.34);
+      p.xy *= rot(0.46);
+
+      // Subtle cursor parallax preserving the unified tilted axle.
+      p.yz *= rot(uPointer.x * 0.14);
+      p.xz *= rot(-uPointer.y * 0.14);
+      if (aGroup < 0.5) p.xy += uPointer * 0.012;
+
       // Perspective camera
       float zCam = 2.38 - p.z;
       float persp = 2.02 / max(0.6, zCam);
@@ -525,6 +607,7 @@ body.expanded #replyWrap { display: block; }
       // True Depth-of-Field blur factor: focal plane sits slightly forward (z ~ +0.18)
       float focusDist = abs(p.z - 0.18);
       vBlur = clamp(focusDist * 1.15, 0.0, 1.0);
+      vDepth = smoothstep(-0.72, 0.30, p.z);
 
       // Racing luminous data pulse traveling outward along spokes & shells
       vPulse = pow(max(0.0, sin(r * 16.0 - t * 3.0 + aGroup * 1.7)), 4.0);
@@ -532,7 +615,7 @@ body.expanded #replyWrap { display: block; }
       // Out-of-focus points swell into soft glowing bokeh discs!
       if (uIsPoints > 0.5) {
         float baseSz = aSize * (0.90 + 0.18 * vPulse) * ptBoost;
-        gl_PointSize = clamp(baseSz * persp * uDpr, 1.2 * uDpr, 5.2 * uDpr);
+        gl_PointSize = clamp(baseSz * persp * uDpr * mix(0.72, 1.12, vDepth), 1.0 * uDpr, 4.5 * uDpr);
       } else {
         gl_PointSize = 1.0;
       }
@@ -555,10 +638,12 @@ body.expanded #replyWrap { display: block; }
     varying float vPulse;
     varying float vMorphAlpha;
     varying float vMorphHot;
+    varying float vDepth;
 
     void main() {
-      float alpha = clamp(vEnergy * (1.35 + 0.65 * vPulse), 0.0, 1.0);
+      float alpha = clamp(vEnergy * (1.42 + 0.68 * vPulse), 0.0, 1.0);
       alpha *= mix(1.0, 0.68, vBlur * vBlur);
+      alpha *= mix(0.34, 1.0, vDepth);
 
       vec3 color = mix(uDeep, uMid, clamp(vEnergy * 1.25, 0.0, 1.0));
       color = mix(color, uHot, clamp(vPulse * 0.65 + (vEnergy - 0.58) * 0.75, 0.0, 1.0));
@@ -606,15 +691,20 @@ body.expanded #replyWrap { display: block; }
   }
   gl.useProgram(program);
 
-  const lineBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineVerts), gl.STATIC_DRAW);
-  const lineCount = lineVerts.length / 6;
-
-  const ptBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, ptBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pointVerts), gl.STATIC_DRAW);
-  const ptCount = pointVerts.length / 6;
+  function uploadBuffer(vertices) {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+    return buffer;
+  }
+  const ultronLineBuf = uploadBuffer(ultronLineVerts);
+  const ultronPtBuf = uploadBuffer(ultronPointVerts);
+  const visionLineBuf = uploadBuffer(visionLineVerts);
+  const visionPtBuf = uploadBuffer(visionPointVerts);
+  const ultronLineCount = ultronLineVerts.length / 6;
+  const ultronPtCount = ultronPointVerts.length / 6;
+  const visionLineCount = visionLineVerts.length / 6;
+  const visionPtCount = visionPointVerts.length / 6;
 
   const locPos = gl.getAttribLocation(program, 'aPos');
   const locEnergy = gl.getAttribLocation(program, 'aEnergy');
@@ -667,7 +757,7 @@ body.expanded #replyWrap { display: block; }
     gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     const t = (now - started) / 1000;
-    const speed = state === 'THINKING' ? 2.15 : (state === 'SPEAKING' ? 1.50 : (state === 'OFFLINE' ? 0.35 : 0.72));
+    const speed = state === 'THINKING' ? 1.65 : (state === 'SPEAKING' ? 1.15 : (state === 'OFFLINE' ? 0.45 : 0.72));
     const stateId = state === 'THINKING' ? 1.0 : (state === 'SPEAKING' ? 2.0 : (state === 'OFFLINE' ? 3.0 : 0.0));
     pointerX += (pointerTargetX - pointerX) * 0.12;
     pointerY += (pointerTargetY - pointerY) * 0.12;
@@ -696,7 +786,10 @@ body.expanded #replyWrap { display: block; }
       deep = deep.map((v, i) => from[0][i] * (1 - smoothBlend) + to[0][i] * smoothBlend);
       mid = mid.map((v, i) => from[1][i] * (1 - smoothBlend) + to[1][i] * smoothBlend);
       hot = hot.map((v, i) => from[2][i] * (1 - smoothBlend) + to[2][i] * smoothBlend);
-      if (morphProgress >= 0.50) { document.body.classList.toggle('amber', morph.to === 'amber'); document.body.classList.toggle('cyan', false); }
+      if (morphProgress >= 0.50) {
+        document.body.classList.toggle('amber', morph.to === 'amber');
+        document.body.classList.toggle('cyan', morph.to === 'cyan');
+      }
     }
     if (state === 'THINKING' && theme === 'crimson' && !morph) {
       deep = [0.90, 0.04, 0.06]; mid = [1.00, 0.17, 0.13]; hot = [1.00, 0.86, 0.72];
@@ -714,13 +807,19 @@ body.expanded #replyWrap { display: block; }
     gl.uniform3fv(uMid, mid);
     gl.uniform3fv(uHot, hot);
 
+    const visibleTheme = morph ? (morphProgress >= 0.50 ? morph.to : morph.from) : theme;
+    const visionVisible = visibleTheme !== 'crimson';
+    const activeLineBuf = visionVisible ? visionLineBuf : ultronLineBuf;
+    const activePtBuf = visionVisible ? visionPtBuf : ultronPtBuf;
+    const activeLineCount = visionVisible ? visionLineCount : ultronLineCount;
+    const activePtCount = visionVisible ? visionPtCount : ultronPtCount;
     gl.uniform1f(uIsPoints, 0.0);
-    bindBuffer(lineBuf);
-    gl.drawArrays(gl.LINES, 0, lineCount);
+    bindBuffer(activeLineBuf);
+    gl.drawArrays(gl.LINES, 0, activeLineCount);
 
     gl.uniform1f(uIsPoints, 1.0);
-    bindBuffer(ptBuf);
-    gl.drawArrays(gl.POINTS, 0, ptCount);
+    bindBuffer(activePtBuf);
+    gl.drawArrays(gl.POINTS, 0, activePtCount);
   }
   requestAnimationFrame(render);
 })();

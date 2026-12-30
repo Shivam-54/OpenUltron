@@ -268,29 +268,23 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         drawer.level = .floating
         drawer.isOpaque = false
         drawer.backgroundColor = .clear
-        drawer.hasShadow = true
+        drawer.hasShadow = false
         drawer.isReleasedWhenClosed = false
 
-        let effect = NSVisualEffectView(frame: drawer.contentView?.bounds ?? .zero)
-        effect.material = .hudWindow
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = 18
-        effect.layer?.masksToBounds = true
-        effect.layer?.borderWidth = 1.0
-        effect.layer?.borderColor = NSColor(white: 1.0, alpha: 0.12).cgColor
-        effect.autoresizingMask = [.width, .height]
-        drawer.contentView = effect
+        let container = NSView(frame: drawer.contentView?.bounds ?? .zero)
+        container.autoresizingMask = [.width, .height]
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.clear.cgColor
+        drawer.contentView = container
         drawer.alphaValue = 0
         drawer.onResignKey = { [weak self] in
             guard let self, self.drawerOpen else { return }
             DispatchQueue.main.async { [weak self] in self?.hideDrawer() }
         }
 
-        drawerWebView = makeWebView(frame: effect.bounds)
+        drawerWebView = makeWebView(frame: container.bounds)
         drawerWebView.autoresizingMask = [.width, .height]
-        effect.addSubview(drawerWebView)
+        container.addSubview(drawerWebView)
     }
 
     private func createStatusItem() {
