@@ -689,6 +689,11 @@ _GUARD_DESKTOP = (
     "screen before looking with desktop_elements in this turn. If what the user named isn't "
     "there, say so in one sentence and stop: don't press keys, go back or search to hunt for it. "
 )
+_GUARD_DESKTOP_MAC = (
+    "For any Mac desktop app or page in Safari, Chrome, Firefox, Edge or another browser, use desktop_elements and desktop_click "
+    "(real mouse), desktop_type and desktop_keys (real keyboard). Check the active Mac window before acting and use Mac shortcuts. "
+    "Never type into password or verification fields. Destructive actions and outbound sends require confirmation. "
+)
 _GUARD_CORE_TOOLS = (
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
     "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
@@ -731,8 +736,8 @@ def _env_disabled(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def desktop_control_enabled() -> bool:  # Windows only (UI Automation)
-    return sys.platform == "win32" and not _env_disabled(
+def desktop_control_enabled() -> bool:
+    return sys.platform in {"win32", "darwin"} and not _env_disabled(
         "ULTRON_DISABLE_DESKTOP_CONTROL"
     )
 
@@ -744,7 +749,11 @@ def _bugbounty_enabled() -> bool:
 def _guard_prompt() -> str:
     return (
         _GUARD_INTRO
-        + (_GUARD_DESKTOP if desktop_control_enabled() else "")
+        + (
+            (_GUARD_DESKTOP_MAC if sys.platform == "darwin" else _GUARD_DESKTOP)
+            if desktop_control_enabled()
+            else ""
+        )
         + (
             "On macOS, you can use Dark Mode, Wi-Fi, battery, notifications, screen vision, sleep, and iMessage tools; sleep and sending messages require confirmation. "
             if sys.platform == "darwin"
@@ -777,7 +786,10 @@ def _modules() -> tuple[Any, ...]:
         self_dev,
     ]
     if desktop_control_enabled():
-        from ultron.server import desktop_control
+        if sys.platform == "darwin":
+            from ultron.server import macos_desktop_control as desktop_control
+        else:
+            from ultron.server import desktop_control
 
         modules.insert(2, desktop_control)
     if sys.platform == "darwin" and not _env_disabled("ULTRON_DISABLE_MACOS_TOOLS"):
@@ -1709,10 +1721,35 @@ def _forget_voice() -> str:
 
 def _pilot(on: bool) -> str:
     if on and not desktop_control_enabled():
-        return "Pilot mode needs desktop control, which is off or not on Windows here."
+        if sys.platform != "darwin":
+            return "Pilot mode needs desktop control, which is off or not on Windows here."
+        return "Pilot mode needs desktop control, which is disabled on this system."
     from ultron.server import pilot_mode
 
     return pilot_mode.set_on(on)
+
+
+def _desktop_browser_app(text: str = "", recent: str = "") -> str:
+    """Choose an explicit browser when named, otherwise the active Mac browser."""
+    combined = f"{text} {recent}".casefold()
+    for pattern, label in (
+        (r"\b(safari)\b", "Safari"),
+        (r"\b(chrome|google chrome)\b", "Chrome"),
+        (r"\b(firefox)\b", "Firefox"),
+        (r"\b(brave)\b", "Brave Browser"),
+        (r"\b(edge|microsoft edge)\b", "Microsoft Edge"),
+        (r"\b(arc browser|arc)\b", "Arc"),
+    ):
+        if re.search(pattern, combined):
+            return label
+    if sys.platform == "darwin":
+        try:
+            from ultron.server import macos_desktop_control
+
+            return macos_desktop_control.active_browser_app()
+        except Exception:
+            return ""
+    return "Edge"
 
 
 _INSTANT: list[tuple[re.Pattern[str], Any]] = [
@@ -1896,7 +1933,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
         ),
         lambda m: (
             "desktop_keys",
-            {"keys": "page" + m.group(3).lower(), "app": "Edge"},
+            {"keys": "page" + m.group(3).lower(), "app": _desktop_browser_app(m.group(0))},
         ),
     ),
     (
@@ -1907,7 +1944,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
                 "keys": "ctrl+tab"
                 if m.group(4).lower() == "next"
                 else "ctrl+shift+tab",
-                "app": "Edge",
+                "app": _desktop_browser_app(m.group(0)),
             },
         ),
     ),
@@ -1916,10 +1953,10 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
         lambda m: (
             "desktop_keys",
             {
-                "keys": "alt+left"
+                "keys": ("cmd+[" if sys.platform == "darwin" else "alt+left")
                 if (m.group(1) or m.group(3)).lower() in ("back", "previous")
-                else "alt+right",
-                "app": "Edge",
+                else ("cmd+]" if sys.platform == "darwin" else "alt+right"),
+                "app": _desktop_browser_app(m.group(0)),
             },
         ),
     ),
@@ -2119,7 +2156,7 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
         and not _ULTRON_BROWSER.search(ask)
         and not _LAUNCH_BROWSER.fullmatch(ask.strip(" .!?"))
     ):
-        app = "Chrome" if re.search(r"\bchrome\b", ask + recent, re.I) else "Edge"
+        app = _desktop_browser_app(ask, recent)
         page = _run_tool(conv, "desktop_elements", {"app": app}, said)
         named = re.findall(r"[a-z]{4,}", ask.lower())
         if not (implied and "can't see a window" in page) and not (

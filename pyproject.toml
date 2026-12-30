@@ -43,6 +43,8 @@ dependencies = [
     "posthog>=3.0",
     # Process identity and descendant cleanup for the source-checkout GUI.
     "psutil>=5.9",
+    # macOS Accessibility APIs used by native Pilot desktop control.
+    "pyobjc-framework-ApplicationServices>=10.3; sys_platform == 'darwin'",
     "python-telegram-bot>=22.8",
     "rich>=13",
     "pygments>=2.20.0",
