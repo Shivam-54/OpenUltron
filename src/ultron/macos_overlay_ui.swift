@@ -4,7 +4,7 @@ import Foundation
 import WebKit
 
 private let orbSize = NSSize(width: 230, height: 230)
-private let compactPanelHeight: CGFloat = 68
+private let compactPanelHeight: CGFloat = 82
 private let expandedPanelHeight: CGFloat = 250
 
 final class OrbWindow: NSWindow {
@@ -126,17 +126,50 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     var orbVisible = true
     var streaming = false
     var voiceReplies = true
+    var audioRecorder: AVAudioRecorder?
+    var microphoneTimer: Timer?
+    var microphoneFile: URL?
+    var microphoneStartedAt: TimeInterval = 0
+    var lastDetectedSpeechAt: TimeInterval?
+    var detectedSpeech = false
+    var microphonePermissionPending = false
+    var microphoneTranscribing = false
+    var microphoneStatusText = ""
+    var microphoneUploadTask: URLSessionDataTask?
+    var microphoneUploadFile: URL?
+    var microphoneUploadEpoch = 0
     var histories: [String: [[String: String]]] = ["ultron": [], "vision": []]
     var activeRequestPersona = "ultron"
     var streamSession: URLSession?
     var streamTask: URLSessionDataTask?
-    var speakTask: URLSessionDataTask?
     var audioPlayer: AVAudioPlayer?
+    private struct SpeechChunk {
+        let index: Int
+        let text: String
+        let epoch: Int
+    }
+    private var speechEpoch = 0
+    private var speechQueue: [SpeechChunk] = []
+    private var speechAudioByIndex: [Int: Data] = [:]
+    private var speechTasks: [Int: URLSessionDataTask] = [:]
+    private var failedSpeechIndexes: Set<Int> = []
+    private var nextSpeechIndex = 0
+    private var nextPlayIndex = 0
+    private var currentPlayerIndex: Int?
+    private var speechBuffer = ""
+    private var speechConsumedCharacters = 0
+    private var speechProductionFinished = false
     var streamedBytes = Data()
     var streamedText = ""
     var currentPosition = NSPoint(x: 0, y: 0)
 
     private var personaKey: String { theme == "crimson" ? "ultron" : "vision" }
+    private var overlayBusy: Bool {
+        streaming || speechBusy || audioRecorder != nil || microphoneTranscribing
+    }
+    private var speechBusy: Bool {
+        audioPlayer != nil || !speechTasks.isEmpty || !speechQueue.isEmpty || !speechAudioByIndex.isEmpty
+    }
 
     private func personaName(for key: String) -> String {
         key == "vision" ? "Vision" : "Ultron"
@@ -277,6 +310,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         menu.addItem(withTitle: "Quick Ask", action: #selector(openQuickAsk), keyEquivalent: "")
         let voiceItem = menu.addItem(withTitle: "Voice Replies", action: #selector(toggleVoiceReplies), keyEquivalent: "")
         voiceItem.state = voiceReplies ? .on : .off
+        menu.addItem(withTitle: "Voice Input", action: #selector(toggleMicrophone), keyEquivalent: "")
         let themeItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
         let themeMenu = NSMenu(title: "Theme")
         let crimson = themeMenu.addItem(withTitle: "Ultron Crimson", action: #selector(selectCrimson), keyEquivalent: "")
@@ -352,13 +386,23 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     }
 
     private func stopSpeaking() {
-        speakTask?.cancel()
-        speakTask = nil
+        speechEpoch += 1
+        for task in speechTasks.values { task.cancel() }
+        speechTasks.removeAll()
+        speechQueue.removeAll()
+        speechAudioByIndex.removeAll()
+        failedSpeechIndexes.removeAll()
+        nextSpeechIndex = 0
+        nextPlayIndex = 0
+        currentPlayerIndex = nil
+        speechBuffer = ""
+        speechConsumedCharacters = streaming ? streamedText.count : 0
+        speechProductionFinished = false
         if let player = audioPlayer {
             player.stop()
             audioPlayer = nil
         }
-        if !streaming { setState("READY") }
+        if !streaming && audioRecorder == nil && !microphoneTranscribing { setState("READY") }
     }
 
     private func spokenText(from raw: String) -> String {
@@ -369,61 +413,356 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         return String(text.prefix(1200))
     }
 
-    private func speakReply(_ rawText: String, persona: String) {
-        let clean = spokenText(from: rawText)
-        guard voiceReplies, !clean.isEmpty,
-              let url = URL(string: "http://127.0.0.1:\(apiPort)/v1/ultron/speak"),
-              let body = try? JSONSerialization.data(withJSONObject: ["text": clean, "persona": persona]) else {
-            if !streaming { setState("READY") }
-            return
+    private func prepareSpeechReply() {
+        speechQueue.removeAll()
+        speechAudioByIndex.removeAll()
+        failedSpeechIndexes.removeAll()
+        nextSpeechIndex = 0
+        nextPlayIndex = 0
+        currentPlayerIndex = nil
+        speechBuffer = ""
+        speechConsumedCharacters = 0
+        speechProductionFinished = false
+    }
+
+    private func appendSpeechText(_ fullText: String, flush: Bool = false) {
+        guard voiceReplies else { return }
+        let count = fullText.count
+        if count >= speechConsumedCharacters {
+            speechBuffer += String(fullText.dropFirst(speechConsumedCharacters))
+            speechConsumedCharacters = count
         }
-        stopSpeaking()
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.speakTask = nil
-                guard error == nil, let data, !data.isEmpty,
-                      let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                      self.voiceReplies, !self.streaming else {
-                    if !self.streaming { self.setState("READY") }
-                    return
-                }
-                do {
-                    let player = try AVAudioPlayer(data: data)
-                    player.delegate = self
-                    self.audioPlayer = player
-                    self.setState("SPEAKING")
-                    if !player.play() {
-                        self.audioPlayer = nil
-                        self.setState("READY")
+        while true {
+            var cursor = speechBuffer.startIndex
+            var eligibleEnd: String.Index?
+            while cursor < speechBuffer.endIndex {
+                if ".!?\n".contains(speechBuffer[cursor]) {
+                    let end = speechBuffer.index(after: cursor)
+                    if spokenText(from: String(speechBuffer[..<end])).count >= 18 {
+                        eligibleEnd = end
+                        break
                     }
-                } catch {
-                    self.audioPlayer = nil
-                    self.setState("READY")
+                }
+                cursor = speechBuffer.index(after: cursor)
+            }
+            guard let end = eligibleEnd else { break }
+            enqueueSpeech(String(speechBuffer[..<end]))
+            speechBuffer = String(speechBuffer[end...])
+        }
+        if flush {
+            let tail = spokenText(from: speechBuffer)
+            if !tail.isEmpty { enqueueSpeech(tail) }
+            speechBuffer = ""
+            speechProductionFinished = true
+        }
+        dispatchSpeechQueue()
+        playNextSpeechChunkIfReady()
+    }
+
+    private func enqueueSpeech(_ text: String) {
+        let clean = spokenText(from: text)
+        guard !clean.isEmpty else { return }
+        speechQueue.append(SpeechChunk(index: nextSpeechIndex, text: clean, epoch: speechEpoch))
+        nextSpeechIndex += 1
+    }
+
+    private func dispatchSpeechQueue() {
+        guard voiceReplies, let url = URL(string: "http://127.0.0.1:\(apiPort)/v1/ultron/speak") else { return }
+        while !speechQueue.isEmpty {
+            let chunk = speechQueue.removeFirst()
+            guard chunk.epoch == speechEpoch else { continue }
+            guard let body = try? JSONSerialization.data(withJSONObject: ["text": chunk.text, "persona": activeRequestPersona]) else {
+                failedSpeechIndexes.insert(chunk.index)
+                continue
+            }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+            let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+                DispatchQueue.main.async {
+                    guard let self, chunk.epoch == self.speechEpoch else { return }
+                    self.speechTasks.removeValue(forKey: chunk.index)
+                    guard error == nil, let data, !data.isEmpty,
+                          let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                          self.voiceReplies else {
+                        self.failedSpeechIndexes.insert(chunk.index)
+                        self.playNextSpeechChunkIfReady()
+                        return
+                    }
+                    self.speechAudioByIndex[chunk.index] = data
+                    self.playNextSpeechChunkIfReady()
                 }
             }
+            speechTasks[chunk.index] = task
+            task.resume()
         }
-        speakTask = task
-        task.resume()
+    }
+
+    private func playNextSpeechChunkIfReady() {
+        guard audioPlayer == nil else { return }
+        while failedSpeechIndexes.remove(nextPlayIndex) != nil { nextPlayIndex += 1 }
+        guard let data = speechAudioByIndex.removeValue(forKey: nextPlayIndex) else {
+            finishSpeechIfDrained()
+            return
+        }
+        do {
+            let player = try AVAudioPlayer(data: data)
+            player.delegate = self
+            currentPlayerIndex = nextPlayIndex
+            audioPlayer = player
+            setState("SPEAKING")
+            if !player.play() {
+                audioPlayer = nil
+                currentPlayerIndex = nil
+                failedSpeechIndexes.insert(nextPlayIndex)
+                nextPlayIndex += 1
+                playNextSpeechChunkIfReady()
+            }
+        } catch {
+            failedSpeechIndexes.insert(nextPlayIndex)
+            nextPlayIndex += 1
+            playNextSpeechChunkIfReady()
+        }
+    }
+
+    private func finishSpeechIfDrained() {
+        if streaming {
+            setState("THINKING")
+        } else if speechProductionFinished && speechTasks.isEmpty && speechQueue.isEmpty &&
+            speechAudioByIndex.isEmpty && audioPlayer == nil {
+            setState("READY")
+        }
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if self.audioPlayer === player { self.audioPlayer = nil }
-            if !self.streaming { self.setState("READY") }
+            guard self.audioPlayer === player else { return }
+            self.audioPlayer = nil
+            self.currentPlayerIndex = nil
+            self.nextPlayIndex += 1
+            self.playNextSpeechChunkIfReady()
         }
+    }
+
+    @objc private func toggleMicrophone() {
+        if audioRecorder != nil {
+            stopMicrophoneRecording(transcribe: true)
+            return
+        }
+        if microphonePermissionPending { return }
+        stopSpeaking()
+        cancelReplyStream()
+        cancelMicrophoneUpload()
+        if !drawerOpen { showDrawer() }
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            beginMicrophoneRecording()
+        case .notDetermined:
+            microphonePermissionPending = true
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] allowed in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    guard self.microphonePermissionPending else { return }
+                    self.microphonePermissionPending = false
+                    if allowed {
+                        self.beginMicrophoneRecording()
+                    } else {
+                        self.setListening(false)
+                        self.showMicrophoneStatus("Microphone access denied.")
+                        self.setState("READY")
+                    }
+                }
+            }
+        case .denied, .restricted:
+            setListening(false)
+            showMicrophoneStatus("Microphone access denied in System Settings.")
+            setState("READY")
+        @unknown default:
+            setListening(false)
+            showMicrophoneStatus("Microphone access is unavailable.")
+            setState("READY")
+        }
+    }
+
+    private func beginMicrophoneRecording() {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ultron-overlay-\(UUID().uuidString).wav")
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
+        ]
+        do {
+            let recorder = try AVAudioRecorder(url: file, settings: settings)
+            recorder.isMeteringEnabled = true
+            guard recorder.prepareToRecord(), recorder.record() else {
+                try? FileManager.default.removeItem(at: file)
+                showMicrophoneStatus("I couldn't start microphone recording.")
+                setState("READY")
+                return
+            }
+            audioRecorder = recorder
+            microphoneFile = file
+            microphoneStartedAt = ProcessInfo.processInfo.systemUptime
+            lastDetectedSpeechAt = nil
+            detectedSpeech = false
+            setListening(true)
+            setState("LISTENING")
+            showMicrophoneStatus("Listening… tap the mic to send.")
+            microphoneTimer?.invalidate()
+            microphoneTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+                self?.pollMicrophoneLevel()
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            showMicrophoneStatus("I couldn't start microphone recording.")
+            setState("READY")
+        }
+    }
+
+    private func pollMicrophoneLevel() {
+        guard let recorder = audioRecorder else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        recorder.updateMeters()
+        if recorder.averagePower(forChannel: 0) > -38 {
+            detectedSpeech = true
+            lastDetectedSpeechAt = now
+        }
+        if now - microphoneStartedAt >= 20 {
+            stopMicrophoneRecording(transcribe: true)
+        } else if detectedSpeech, let lastDetectedSpeechAt, now - lastDetectedSpeechAt >= 1.4 {
+            stopMicrophoneRecording(transcribe: true)
+        }
+    }
+
+    private func stopMicrophoneRecording(transcribe: Bool) {
+        microphoneTimer?.invalidate()
+        microphoneTimer = nil
+        audioRecorder?.stop()
+        audioRecorder = nil
+        setListening(false)
+        guard let file = microphoneFile else {
+            setState("READY")
+            return
+        }
+        microphoneFile = nil
+        guard transcribe else {
+            try? FileManager.default.removeItem(at: file)
+            showMicrophoneStatus("Recording cancelled.")
+            setState("READY")
+            return
+        }
+        uploadMicrophoneFile(file)
+    }
+
+    private func uploadMicrophoneFile(_ file: URL) {
+        let fileData: Data
+        do {
+            fileData = try Data(contentsOf: file)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            showMicrophoneStatus("I couldn't read the recording.")
+            setState("READY")
+            return
+        }
+        let boundary = "UltronBoundary-\(UUID().uuidString)"
+        var body = Data()
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"overlay.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
+        body.append(fileData)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        guard let url = URL(string: "http://127.0.0.1:\(apiPort)/v1/speech/transcribe") else {
+            try? FileManager.default.removeItem(at: file)
+            showMicrophoneStatus("I couldn't prepare the recording for transcription.")
+            setState("READY")
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        request.timeoutInterval = 60
+        microphoneTranscribing = true
+        microphoneUploadEpoch += 1
+        let epoch = microphoneUploadEpoch
+        microphoneUploadFile = file
+        showMicrophoneStatus("Transcribing…")
+        setState("THINKING")
+        microphoneUploadTask = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                defer {
+                    try? FileManager.default.removeItem(at: file)
+                }
+                guard let self, self.microphoneUploadEpoch == epoch else { return }
+                self.microphoneUploadTask = nil
+                self.microphoneUploadFile = nil
+                self.microphoneTranscribing = false
+                guard error == nil, let data, let response = response as? HTTPURLResponse,
+                      (200..<300).contains(response.statusCode),
+                      let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let text = payload["text"] as? String else {
+                    self.showMicrophoneStatus("Transcription failed. Try again.")
+                    self.setState("READY")
+                    return
+                }
+                let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !prompt.isEmpty else {
+                    self.showMicrophoneStatus("I didn't catch that. Try again.")
+                    self.setState("READY")
+                    return
+                }
+                self.showMicrophoneStatus("")
+                self.drawerWebView.evaluateJavaScript("window.setInputText && window.setInputText(\(self.javascriptString(prompt)))")
+                self.sendAsk(prompt, spoken: true)
+            }
+        }
+        microphoneUploadTask?.resume()
+    }
+
+    private func cancelMicrophoneUpload() {
+        microphoneUploadEpoch += 1
+        microphoneUploadTask?.cancel()
+        microphoneUploadTask = nil
+        microphoneTranscribing = false
+        if let file = microphoneUploadFile { try? FileManager.default.removeItem(at: file) }
+        microphoneUploadFile = nil
+    }
+
+    private func setListening(_ active: Bool) {
+        drawerWebView?.evaluateJavaScript("window.setListening && window.setListening(\(active ? "true" : "false"))")
+    }
+
+    private func showMicrophoneStatus(_ text: String) {
+        microphoneStatusText = text
+        drawerWebView?.evaluateJavaScript("window.setMicStatus && window.setMicStatus(\(javascriptString(text)))")
+    }
+
+    private func cancelReplyStream() {
+        guard streaming else { return }
+        streaming = false
+        streamTask?.cancel()
+        streamTask = nil
+        streamSession?.invalidateAndCancel()
+        streamSession = nil
+        if audioRecorder == nil && !microphoneTranscribing { setState("READY") }
+    }
+
+    private func stopAllActivity(cancelRecording: Bool) {
+        microphonePermissionPending = false
+        stopSpeaking()
+        cancelReplyStream()
+        if audioRecorder != nil { stopMicrophoneRecording(transcribe: !cancelRecording) }
+        if cancelRecording { cancelMicrophoneUpload() }
+        if !microphoneTranscribing && audioRecorder == nil { setState("READY") }
     }
 
     @objc private func quitOverlay() {
         apiTimer?.invalidate()
-        stopSpeaking()
-        streamTask?.cancel()
-        streamSession?.invalidateAndCancel()
+        stopAllActivity(cancelRecording: true)
         NSApp.terminate(nil)
     }
 
@@ -470,6 +809,8 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
 
     private func hideDrawer() {
         guard drawerOpen else { return }
+        microphonePermissionPending = false
+        if audioRecorder != nil { stopMicrophoneRecording(transcribe: false) }
         drawerOpen = false
         drawerOpenWork?.cancel()
         drawerOpenWork = nil
@@ -590,10 +931,13 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     private func setTheme(_ value: String, morph: Bool = false) {
         let previousPersona = personaKey
         let safeValue = ["crimson", "amber", "cyan"].contains(value) ? value : "crimson"
+        if safeValue != theme {
+            stopSpeaking()
+            cancelReplyStream()
+        }
         theme = safeValue
         savePreferences()
-        if !streaming && previousPersona != personaKey {
-            stopSpeaking()
+        if previousPersona != personaKey {
             streamedText = ""
             drawerExpanded = false
             drawerWebView.evaluateJavaScript("window.setExpanded && window.setExpanded(false)")
@@ -612,7 +956,10 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         let mode = webView === orbWebView ? "orb" : "drawer"
         webView.evaluateJavaScript("window.setMode && window.setMode('\(mode)')")
         webView.evaluateJavaScript("window.setTheme && window.setTheme('\(theme)')")
-        webView.evaluateJavaScript("window.setState && window.setState('READY')")
+        let currentState = audioRecorder != nil ? "LISTENING" : (audioPlayer != nil ? "SPEAKING" : ((streaming || microphoneTranscribing) ? "THINKING" : "READY"))
+        webView.evaluateJavaScript("window.setState && window.setState('\(currentState)')")
+        webView.evaluateJavaScript("window.setListening && window.setListening(\(audioRecorder != nil ? "true" : "false"))")
+        webView.evaluateJavaScript("window.setMicStatus && window.setMicStatus(\(javascriptString(microphoneStatusText)))")
         if webView === drawerWebView && drawerOpen {
             drawer.makeKeyAndOrderFront(nil)
             drawer.makeFirstResponder(drawerWebView)
@@ -624,7 +971,26 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         guard let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
         case "ask":
-            if let prompt = body["prompt"] as? String { sendAsk(prompt) }
+            if let prompt = body["prompt"] as? String { sendAsk(prompt, spoken: false) }
+        case "toggleMic":
+            toggleMicrophone()
+        case "stop":
+            stopAllActivity(cancelRecording: true)
+            showMicrophoneStatus("Stopped.")
+        case "escape":
+            if microphonePermissionPending {
+                microphonePermissionPending = false
+                showMicrophoneStatus("Microphone request cancelled.")
+                hideDrawer()
+            } else if audioRecorder != nil {
+                stopMicrophoneRecording(transcribe: false)
+            } else if microphoneTranscribing {
+                stopAllActivity(cancelRecording: true)
+            } else if streaming || speechBusy {
+                stopAllActivity(cancelRecording: true)
+            } else {
+                hideDrawer()
+            }
         case "close":
             hideDrawer()
         case "openHud":
@@ -634,15 +1000,20 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
     }
 
-    private func sendAsk(_ rawPrompt: String) {
+    private func sendAsk(_ rawPrompt: String, spoken: Bool = false) {
         let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !streaming else { return }
+        guard !prompt.isEmpty else { return }
         stopSpeaking()
+        cancelReplyStream()
+        if audioRecorder != nil { stopMicrophoneRecording(transcribe: false) }
+        cancelMicrophoneUpload()
         streaming = true
         streamedBytes = Data()
         streamedText = ""
         let persona = personaKey
         activeRequestPersona = persona
+        if spoken { showMicrophoneStatus("") }
+        prepareSpeechReply()
         var personaHistory = histories[persona] ?? []
         personaHistory.append(["role": "user", "content": prompt])
         personaHistory = Array(personaHistory.suffix(12))
@@ -677,11 +1048,16 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard session === streamSession, dataTask === streamTask else {
+            completionHandler(.cancel)
+            return
+        }
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
             completionHandler(.cancel)
             let label = personaName(for: activeRequestPersona)
             evaluate(drawerWebView, "window.setReply && window.setReply(\(javascriptString("\(label) could not reach its brain. Check the local API and try again.")))")
             streaming = false
+            stopSpeaking()
             setState("OFFLINE")
             return
         }
@@ -689,18 +1065,22 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard session === streamSession, dataTask === streamTask else { return }
         streamedBytes.append(data)
         streamedText = String(decoding: streamedBytes, as: UTF8.self)
-        setState("SPEAKING")
+        setState(audioPlayer != nil ? "SPEAKING" : "THINKING")
         evaluate(drawerWebView, "window.setReply && window.setReply(\(javascriptString(streamedText)))")
+        appendSpeechText(streamedText)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard session === streamSession, task === streamTask else { return }
         if error != nil {
             let label = personaName(for: activeRequestPersona)
             evaluate(drawerWebView, "window.setReply && window.setReply(\(javascriptString("\(label) could not reach its brain. Check the local API and try again.")))")
-            setState("OFFLINE")
             streaming = false
+            stopSpeaking()
+            setState("OFFLINE")
             return
         }
         var personaHistory = histories[activeRequestPersona] ?? []
@@ -714,8 +1094,9 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         streamSession?.finishTasksAndInvalidate()
         streamSession = nil
         streamTask = nil
+        activeRequestPersona = completedPersona
         if voiceReplies && !completedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            speakReply(completedText, persona: completedPersona)
+            appendSpeechText(completedText, flush: true)
         } else {
             setState("READY")
         }
@@ -728,11 +1109,11 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
             guard error == nil, let data, let response = response as? HTTPURLResponse, response.statusCode == 200,
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let presence = object["state"] as? String else {
-                DispatchQueue.main.async { if !self.streaming { self.setState("OFFLINE") } }
+                DispatchQueue.main.async { if !self.overlayBusy { self.setState("OFFLINE") } }
                 return
             }
             DispatchQueue.main.async {
-                if !self.streaming {
+                if !self.overlayBusy {
                     let state = ["thinking", "speaking"].contains(presence) ? presence.uppercased() : "READY"
                     self.setState(state)
                 }
@@ -741,7 +1122,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     }
 
     private func setState(_ state: String) {
-        let safe = ["READY", "THINKING", "SPEAKING", "OFFLINE"].contains(state) ? state : "READY"
+        let safe = ["READY", "THINKING", "SPEAKING", "LISTENING", "OFFLINE"].contains(state) ? state : "READY"
         orbWebView?.evaluateJavaScript("window.setState && window.setState('\(safe)')")
         drawerWebView?.evaluateJavaScript("window.setState && window.setState('\(safe)')")
     }

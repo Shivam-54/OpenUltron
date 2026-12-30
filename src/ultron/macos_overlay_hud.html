@@ -37,6 +37,13 @@ input { flex: 1; min-width: 0; height: 100%; padding: 0 10px; border: 0; outline
 input::placeholder { color: rgba(238,205,208,.50); }
 .send { width: 28px; height: 28px; margin-right: 3px; border: 0; border-radius: 8px; color: #ffe5e7; background: rgba(255,255,255,.08); cursor: pointer; font-size: 15px; }
 .send:hover { background: rgba(255,42,58,.32); }
+.mic, .stop { width: 27px; height: 27px; flex: 0 0 27px; padding: 0; border: 0; border-radius: 8px; color: rgba(255,242,244,.76); background: rgba(255,255,255,.055); cursor: pointer; font-size: 13px; }
+.mic:hover, .stop:hover { background: rgba(255,255,255,.12); color: #fff; }
+.mic.listening { color: #fff; background: rgba(255,55,75,.34); box-shadow: 0 0 10px rgba(255,48,70,.34); animation: micPulse 1s ease-in-out infinite alternate; }
+body.amber .mic.listening { background: rgba(255,178,56,.28); box-shadow: 0 0 10px rgba(255,178,56,.3); }
+body.cyan .mic.listening { background: rgba(72,228,255,.24); box-shadow: 0 0 10px rgba(72,228,255,.28); }
+@keyframes micPulse { from { opacity: .72; } to { opacity: 1; } }
+#micStatus { display: none; position: absolute; left: 17px; right: 17px; bottom: 2px; overflow: hidden; color: rgba(255,235,238,.62); font-size: 8px; line-height: 10px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 #replyWrap { display: none; min-height: 0; flex: 1; margin-top: 8px; padding: 8px 9px; border-top: 1px solid rgba(255,255,255,.10); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; color: rgba(255,246,247,.94); font-size: 12px; line-height: 1.5; white-space: normal; }
 #replyWrap::-webkit-scrollbar { width: 5px; } #replyWrap::-webkit-scrollbar-thumb { background: rgba(255,255,255,.22); border-radius: 5px; }
 #replyWrap p { margin: 2px 0 7px; } #replyWrap ul { margin: 3px 0 7px; padding-left: 17px; } #replyWrap li { margin: 2px 0; }
@@ -51,7 +58,8 @@ body.expanded #replyWrap { display: block; }
 <section id="console" aria-label="Ultron quick ask">
   <div id="seam"></div>
   <header class="head"><span class="led" id="led"></span><span id="brand">ULTRON // NEURAL LINK</span><span class="state" id="state">READY</span><span class="spacer"></span><button class="icon" id="close" aria-label="Close">×</button></header>
-  <form id="askForm"><input id="prompt" autocomplete="off" spellcheck="false" placeholder="Ask Ultron..."><button type="submit" class="send" aria-label="Send">↑</button></form>
+  <form id="askForm"><input id="prompt" autocomplete="off" spellcheck="false" placeholder="Ask Ultron..."><button type="button" class="mic" id="mic" aria-label="Voice input" aria-pressed="false">◉</button><button type="button" class="stop" id="stop" aria-label="Stop speech or recording">■</button><button type="submit" class="send" aria-label="Send">↑</button></form>
+  <div id="micStatus" aria-live="polite"></div>
   <div id="replyWrap"><div id="reply"></div></div>
 </section>
 <script>
@@ -77,7 +85,7 @@ body.expanded #replyWrap { display: block; }
     const offline = state === 'OFFLINE';
     const thinking = state === 'THINKING';
     const tint = theme === 'cyan' ? ['#4beaff', '#32dfff'] : (theme === 'amber' ? ['#ffbd57', '#e88724'] : ['#ff4757', '#ff243d']);
-    led.style.background = offline ? '#6b454a' : (thinking && theme === 'crimson' ? '#ff6672' : tint[0]);
+    led.style.background = offline ? '#6b454a' : (state === 'LISTENING' ? '#fff' : (thinking && theme === 'crimson' ? '#ff6672' : tint[0]));
     led.style.boxShadow = offline ? '0 0 5px #573238' : (thinking && theme === 'crimson' ? '0 0 12px #ff3047' : '0 0 10px ' + tint[1]);
   }
 
@@ -93,7 +101,10 @@ body.expanded #replyWrap { display: block; }
   window.setDrawerOpen = (opening) => { openAnim = { from: openAmount, to: opening ? 1 : 0, started: performance.now(), duration: opening ? 640 : 520 }; };
   window.triggerOpenPulse = (opening) => window.setDrawerOpen(opening);
   window.triggerDrawerReveal = () => { const c = document.getElementById('console'); if (!c) return; c.classList.remove('reveal'); void c.offsetWidth; c.classList.add('reveal'); };
-  window.setState = (value) => { state = value; stateNode.textContent = value; updateLed(); };
+  window.setState = (value) => { state = ['READY', 'THINKING', 'SPEAKING', 'LISTENING', 'OFFLINE'].includes(value) ? value : 'READY'; stateNode.textContent = state; updateLed(); };
+  window.setListening = (active) => { const button = document.getElementById('mic'); if (!button) return; button.classList.toggle('listening', !!active); button.setAttribute('aria-pressed', !!active); button.textContent = active ? '●' : '◉'; };
+  window.setMicStatus = (text) => { const status = document.getElementById('micStatus'); if (!status) return; status.textContent = String(text || ''); status.style.display = text ? 'block' : 'none'; };
+  window.setInputText = (text) => { const field = document.getElementById('prompt'); if (field) field.value = String(text || ''); };
   window.focusAsk = () => setTimeout(() => document.getElementById('prompt').focus(), 30);
   window.beginReply = () => {
     document.getElementById('reply').innerHTML = '';
@@ -155,7 +166,9 @@ body.expanded #replyWrap { display: block; }
     }
   });
   document.getElementById('close').addEventListener('click', () => message({ action: 'close' }));
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') message({ action: 'close' }); });
+  document.getElementById('mic').addEventListener('click', () => message({ action: 'toggleMic' }));
+  document.getElementById('stop').addEventListener('click', () => message({ action: 'stop' }));
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') message({ action: 'escape' }); });
 
   if (!gl) return;
 
