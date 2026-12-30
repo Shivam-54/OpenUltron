@@ -122,7 +122,7 @@ def test_chat_keeps_reasoning_effort_for_nvidia(monkeypatch):
     assert seen["body"]["reasoning_effort"] == "none"
 
 
-def test_chat_omits_reasoning_effort_for_other_direct_providers(monkeypatch):
+def test_gemini_gets_reasoning_effort_by_default(monkeypatch):
     _direct_env(monkeypatch, "gemini", "GEMINI_API_KEY")
     seen = {}
 
@@ -132,7 +132,7 @@ def test_chat_omits_reasoning_effort_for_other_direct_providers(monkeypatch):
 
     monkeypatch.setattr(b.httpx, "post", fake_post)
     b._chat([{"role": "user", "content": "hi"}], tools=False)
-    assert "reasoning_effort" not in seen["body"]
+    assert seen["body"]["reasoning_effort"] == "none"
 
 
 def test_chat_stream_keeps_reasoning_effort_for_nvidia(monkeypatch):

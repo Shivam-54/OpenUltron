@@ -21,7 +21,7 @@ def test_nvidia_and_openrouter_take_reasoning_effort(url):
     assert b._accepts_reasoning_effort(url, AUTH_HEADERS)
 
 
-@pytest.mark.parametrize("url", [GEMINI, "https://api.openai.com/v1/chat/completions"])
+@pytest.mark.parametrize("url", ["https://api.openai.com/v1/chat/completions"])
 def test_other_direct_providers_dont(url):
     assert not b._accepts_reasoning_effort(url, AUTH_HEADERS)
 

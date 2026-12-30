@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,10 @@ def ocr(img: Any, scale: int = 2) -> list[list[list]] | None:
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "screen.png")
         img.resize((img.width * scale, img.height * scale)).save(path)
+        if sys.platform == "darwin":
+            return _ocr_vision(path, scale)
+        if sys.platform != "win32":
+            return None
         try:
             r = subprocess.run(
                 ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
@@ -58,6 +63,64 @@ def ocr(img: Any, scale: int = 2) -> list[list[list]] | None:
             ]
         )
     return lines
+
+
+def _ocr_vision(path: str, scale: int) -> list[list[list]] | None:
+    """Use the system Vision framework via Swift; no Python Vision package needed."""
+    swift = r'''
+import Foundation
+import ImageIO
+import Vision
+let url = URL(fileURLWithPath: CommandLine.arguments[1])
+guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { exit(2) }
+let request = VNRecognizeTextRequest()
+request.recognitionLevel = .accurate
+request.usesLanguageCorrection = false
+do {
+    try VNImageRequestHandler(cgImage: image).perform([request])
+    let width = Double(image.width), height = Double(image.height)
+    let lines: [[[Any]]] = (request.results ?? []).compactMap { observation in
+        guard let text = observation.topCandidates(1).first?.string else { return nil }
+        let box = observation.boundingBox
+        let words = text.split(whereSeparator: { $0.isWhitespace })
+        let units = max(1, words.reduce(0) { $0 + $1.count } + max(0, words.count - 1))
+        var offset = 0
+        return words.map { word in
+            let start = Double(offset) / Double(units)
+            offset += word.count
+            let end = Double(offset) / Double(units)
+            offset += 1
+            return [String(word), (box.minX + box.width * start) * width,
+                    (1 - box.maxY) * height, box.width * (end - start) * width,
+                    box.height * height]
+        }
+    }
+    let data = try JSONSerialization.data(withJSONObject: lines)
+    print(String(data: data, encoding: .utf8) ?? "[]")
+} catch { exit(3) }
+'''
+    with tempfile.TemporaryDirectory() as tmp:
+        script = os.path.join(tmp, "vision_ocr.swift")
+        try:
+            Path(script).write_text(swift, encoding="utf-8")
+            result = subprocess.run(
+                ["/usr/bin/swift", "-module-cache-path", os.path.join(tmp, "module-cache"), script, path], capture_output=True, text=True,
+                encoding="utf-8", timeout=45, check=False,
+            )
+            if result.returncode:
+                return None
+            raw = json.loads(result.stdout)
+            return [
+                [
+                    [str(text), x / scale, y / scale, w / scale, h / scale]
+                    for text, x, y, w, h in line
+                ]
+                for line in raw
+                if line
+            ]
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+            return None
 
 
 def _plain(text: str) -> str:

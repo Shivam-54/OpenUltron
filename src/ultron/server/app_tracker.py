@@ -87,6 +87,23 @@ def _db() -> sqlite3.Connection:
 
 def _foreground_app() -> str | None:
     """Friendly name of the foreground app, or None if idle/locked/unknown."""
+    if sys.platform == "darwin":
+        try:
+            from AppKit import NSWorkspace
+            import Quartz
+
+            idle = Quartz.CGEventSourceSecondsSinceLastEventType(
+                Quartz.kCGEventSourceStateHIDSystemState, Quartz.kCGAnyInputEventType
+            )
+            if idle > IDLE_LIMIT_S:
+                return None
+            app = NSWorkspace.sharedWorkspace().frontmostApplication()
+            name = app.localizedName() if app is not None else None
+            return str(name).strip() if name and str(name).strip() else None
+        except Exception:
+            return None
+    if sys.platform != "win32":
+        return None
     import ctypes
     import ctypes.wintypes as w
 
@@ -135,10 +152,10 @@ def _loop() -> None:
 
 
 def start() -> None:
-    """Start the background sampler once (Windows only)."""
+    """Start the background sampler once on Windows or macOS."""
     global _started
     with _lock:
-        if _started or sys.platform != "win32":
+        if _started or sys.platform not in {"win32", "darwin"}:
             return
         _started = True
     threading.Thread(target=_loop, name="ultron-app-tracker", daemon=True).start()

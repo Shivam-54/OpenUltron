@@ -54,7 +54,7 @@ _FIREFOX_PREFS = {
 
 
 def _browser_binary() -> dict[str, str]:
-    """Edge if installed, else another browser with its engine, else Firefox on Linux.
+    """Choose an installed Chromium-family browser, with safe platform fallbacks.
 
     Ultron keeps its own profile.
     """
@@ -65,6 +65,22 @@ def _browser_binary() -> dict[str, str]:
         if exe := shutil.which("firefox") or shutil.which("firefox-esr"):
             return {"channel": _FIREFOX, "executable_path": exe}
         return {"channel": "msedge"}
+    if sys.platform == "darwin":
+        apps = (
+            ("Google Chrome", "Google Chrome", "Google Chrome"),
+            ("Brave Browser", "Brave Browser", "Brave Browser"),
+            ("Microsoft Edge", "Microsoft Edge", "Microsoft Edge"),
+            ("Arc", "Arc", "Arc"),
+            ("Chromium", "Chromium", "Chromium"),
+        )
+        for app_dir in (Path("/Applications"), Path.home() / "Applications"):
+            for bundle, app_name, executable in apps:
+                path = app_dir / f"{bundle}.app" / "Contents" / "MacOS" / executable
+                if path.is_file():
+                    return {"executable_path": str(path)}
+        # Empty options let Playwright select its managed Chromium. Never use
+        # the Windows-only msedge channel on macOS.
+        return {}
     roots = [
         root
         for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
@@ -527,7 +543,7 @@ def execute(action: str, args: dict[str, Any]) -> str:
         _last_f12 = time.monotonic()
         from ultron.server.ultron_brain import desktop_control_enabled
 
-        if desktop_control_enabled():
+        if sys.platform == "win32" and desktop_control_enabled():
             # Real F12: bring the Ultron Edge to the front and press F12 at the OS
             # level (instant, keeps the page and its state).
             from ultron.server import desktop_control

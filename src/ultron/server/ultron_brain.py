@@ -109,7 +109,9 @@ def _spare_model(url: str, model_id: str, exc: Exception) -> str:
 
 # Direct providers that take reasoning_effort (tested 2026-12-21: without "none",
 # NVIDIA's Nemotron thought for 17 s, used the whole token limit and said nothing).
-_ACCEPT_REASONING_EFFORT = ("integrate.api.nvidia.com", "openrouter.ai")
+_ACCEPT_REASONING_EFFORT = (
+    "integrate.api.nvidia.com", "openrouter.ai", "generativelanguage.googleapis.com"
+)
 
 
 # OpenRouter models that answered 400 to reasoning_effort: asked again without it,
@@ -134,12 +136,12 @@ def _accepts_reasoning_effort(
 
 
 def _refuses_reasoning_effort(url: str, response: httpx.Response) -> bool:
-    """Whether OpenRouter answered 400 because the model won't take reasoning_effort.
+    """Whether a supported provider refused reasoning_effort with HTTP 400.
     A streamed response must be read first."""
     return (
-        "openrouter.ai" in url
-        and response.status_code == 400
-        and "reasoning" in response.text.lower()
+        any(host in url for host in _ACCEPT_REASONING_EFFORT)
+        and getattr(response, "status_code", 0) == 400
+        and "reasoning" in getattr(response, "text", "").lower()
     )
 
 
@@ -755,7 +757,7 @@ def _guard_prompt() -> str:
             else ""
         )
         + (
-            "On macOS, you can use Dark Mode, Wi-Fi, battery, notifications, screen vision, sleep, and iMessage tools; sleep and sending messages require confirmation. "
+            "On macOS, you can use Dark Mode, Wi-Fi, battery, notifications, screen vision, sleep, iMessage, volume, brightness, Bluetooth, clipboard, Spotlight, screen lock, apps, Notes, Reminders, Calendar, Mail, browser tabs, media, Finder, Shortcuts, and Contacts. Sleep, iMessage, screen lock, quitting apps, Calendar event creation, sending Mail, closing tabs, moving files to Trash, and running Shortcuts require confirmation. "
             if sys.platform == "darwin"
             and not _env_disabled("ULTRON_DISABLE_MACOS_TOOLS")
             else ""
@@ -2028,6 +2030,43 @@ def _instant(conv: str, said: str) -> str | None:
         if isinstance(out, str):
             return out
         name, args = out
+        if sys.platform == "darwin" and name in {
+            "media_control", "set_brightness", "lock_pc", "open_app"
+        }:
+            if name == "media_control":
+                action = args.get("action")
+                if action in {"volume_up", "volume_down"}:
+                    # The native tool contract only exposes get/set. Keep its
+                    # volume step atomic from the caller's point of view.
+                    current = _run_tool(conv, "macos_volume", {"action": "get"}, said)
+                    match = re.search(r"(\d{1,3})%", current)
+                    if not match:
+                        return current
+                    level = max(0, min(100, int(match.group(1)) + (10 if action == "volume_up" else -10)))
+                    return _run_tool(conv, "macos_volume", {"action": "set", "level": level}, said)
+                if action == "mute":
+                    args = {"action": "unmute" if re.match(r"unmute\b", text, re.I) else "mute"}
+                    name = "macos_volume"
+                elif action == "set_volume":
+                    name, args = "macos_volume", {"action": "set", "level": args["level"]}
+                else:
+                    match = re.match(r"\s*(play|resume|unpause|pause)\b", text, re.I)
+                    media_action = action if action in {"next", "previous"} else (match.group(1).lower() if match else "toggle")
+                    if media_action in {"resume", "unpause"}:
+                        media_action = "play"
+                    name, args = "macos_media", {"action": media_action}
+            elif name == "set_brightness":
+                name, args = "macos_brightness", {"action": "set", "level": args["level"]}
+            elif name == "lock_pc":
+                name, args = "macos_lock_screen", {}
+            else:
+                # Only launch a single plain app name. Phrases involving a URL,
+                # conjunction, or a second command stay with the model.
+                app = str(args.get("name", "")).strip()
+                if (not app or re.search(r"https?://|\b(and|then|after)\b|[;&|]", app, re.I)
+                        or re.search(r"https?://|\b(and|then|after)\b|[;&|]", text, re.I)):
+                    return None
+                name, args = "macos_apps", {"action": "launch", "name": app}
         if name == "open_app":
             from ultron.server import pc_control
 
@@ -2134,22 +2173,46 @@ _OWN_PAGE = re.compile(
 def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
     """Live data for the user's question (their open web page, weather or web search), or None."""
     ask = _ASK.sub("", said.strip())
-    about_page = _OWN_PAGE.search(ask) or (
-        _OWN_PAGE.search(recent) and _PAGE_ACT.search(ask)
-    )
-    # Any PC task looks at the browser first, like Open Skydive (a read is ~0.3 s):
-    # "open the issues tab" on a page the user opened themselves names no page.
-    # ponytail: the browser only; the active app if desktop apps need it too.
-    # A short follow-up to one ("now the pull requests") too, if it names something
-    # on the page: "tell me a joke" after a click doesn't.
-    follow_up = (
-        not about_page
-        and not _PC_TASK.search(ask)
-        and _PC_TASK.search(recent)
-        and len(ask.split()) <= 6
-        and not _QUESTION.match(ask)
-    )
-    implied = not about_page and (_PC_TASK.search(ask) or follow_up)
+    if sys.platform == "darwin":
+        # Native app/system requests don't need an Accessibility walk of the
+        # foreground window. Keep page/UI language eligible for the normal path.
+        native_only = re.fullmatch(
+            r"\s*(?:(?:please|ultron)[, ]+)*(?:open|launch|start)\s+[a-z][a-z0-9 ._-]{0,35}\s*[.!]?\s*",
+            ask, re.I,
+        ) or re.fullmatch(
+            r"\s*(?:please\s+)?(?:set\s+(?:the\s+)?(?:volume|brightness)|"
+            r"(?:turn\s+)?(?:the\s+)?volume\s+(?:up|down)|(?:un)?mute(?:\s+the)?(?:\s+sound|\s+audio|\s+volume)?|"
+            r"(?:play|pause|resume|unpause|next|previous)(?:\s+(?:the\s+)?(?:music|song|track|media))?|"
+            r"lock\s+(?:my\s+|the\s+)?(?:screen|computer|laptop|pc|system))[^.!?]*[.!]?\s*",
+            ask, re.I,
+        )
+        if native_only and not re.search(r"\b(page|screen|window|button|field|tab|link|on-screen|website|browser)\b", ask, re.I):
+            about_page = False
+            implied = False
+        else:
+            about_page = bool(_OWN_PAGE.search(ask) or (_OWN_PAGE.search(recent) and _PAGE_ACT.search(ask)))
+            follow_up = (not about_page and not _PC_TASK.search(ask) and _PC_TASK.search(recent)
+                         and len(ask.split()) <= 6 and not _QUESTION.match(ask))
+            implied = bool(not about_page and (_PC_TASK.search(ask) or follow_up))
+        if about_page or implied:
+            try:
+                from ultron.server import macos_desktop_control
+                if not macos_desktop_control._trusted():
+                    about_page = implied = False
+            except Exception:
+                about_page = implied = False
+    else:
+        about_page = _OWN_PAGE.search(ask) or (
+            _OWN_PAGE.search(recent) and _PAGE_ACT.search(ask)
+        )
+        follow_up = (
+            not about_page
+            and not _PC_TASK.search(ask)
+            and _PC_TASK.search(recent)
+            and len(ask.split()) <= 6
+            and not _QUESTION.match(ask)
+        )
+        implied = not about_page and (_PC_TASK.search(ask) or follow_up)
     if (
         desktop_control_enabled()
         and (about_page or implied)
@@ -2547,49 +2610,71 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         # Doubt a round only if nothing in it changed the page: clicking History and
         # then its own list entry leaves the second one "unchanged", not failed.
         unverified = changed_any = False
+        parsed_calls: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
         for call in calls:
             fn = call.get("function", {})
             try:
                 args = json.loads(fn.get("arguments") or "{}")
             except json.JSONDecodeError:
                 args = {}
-            yield {"type": "tool", "name": fn.get("name", ""), "phase": "start"}
-            if fn.get("name", "").startswith("browser_") and not own_browser:
-                # not offered this turn: a small model invents the call anyway
-                result = (
+            parsed_calls.append((call, fn.get("name", ""), args))
+
+        safe_parallel = {
+            "get_weather", "web_search", "check_email", "app_usage",
+            "macos_battery", "macos_volume", "macos_brightness", "macos_bluetooth",
+            "macos_clipboard", "macos_spotlight", "macos_apps", "macos_notes",
+            "macos_reminders", "macos_calendar", "macos_mail", "macos_media",
+            "macos_contacts", "macos_wifi", "macos_dark_mode",
+        }
+        stateful = any(
+            n.startswith(("desktop_", "browser_")) or n in {"draft_email", "self_dev"}
+            or (n == "macos_apps" and a.get("action") not in {"list", "launch"})
+            or (n == "macos_clipboard" and a.get("action", "read") != "read")
+            or (n == "macos_media" and a.get("action") != "now_playing")
+            for _, n, a in parsed_calls
+        )
+        parallel = len(parsed_calls) >= 2 and not stateful and all(
+            n in safe_parallel for _, n, _ in parsed_calls
+        )
+
+        def execute_call(call_data: tuple[dict[str, Any], str, dict[str, Any]]) -> str:
+            call, name, args = call_data
+            if name.startswith("browser_") and not own_browser:
+                return (
                     "Not available: the user didn't ask for Ultron's browser. Use desktop_elements "
                     "and desktop_click with app 'Edge' on the page the user has open."
                 )
-            elif stalled >= 2 and fn.get("name", "") in {
-                "desktop_click",
-                "desktop_keys",
-                "desktop_type",
-            }:
-                # A dialog over the page or a dead page: more clicks only do damage.
-                result = (
-                    "Stopped: your last two clicks changed nothing on the page. If what the "
-                    "user wants can be seen, try desktop_point once to find it by sight; "
-                    "otherwise tell the user plainly what you tried and that it didn't work."
-                )
-            elif (
-                key := fn.get("name", "") + json.dumps(args, sort_keys=True)
-            ) in no_change:
-                result = (
-                    f"Skipped: you already did exactly this and {_NO_CHANGE}. Do "
-                    "something different, or tell the user what is blocking."
-                )
-            else:
-                result = _run_tool(conv, fn.get("name", ""), args, last)
-                if _NO_CHANGE in result:
-                    no_change.add(key)
-                if fn.get("name") == "desktop_click":
-                    stalled = stalled + 1 if _NO_CHANGE in result else 0
+            key = name + json.dumps(args, sort_keys=True)
+            if stalled >= 2 and name in {"desktop_click", "desktop_keys", "desktop_type"}:
+                return ("Stopped: your last two clicks changed nothing on the page. If what the "
+                        "user wants can be seen, try desktop_point once to find it by sight; "
+                        "otherwise tell the user plainly what you tried and that it didn't work.")
+            if key in no_change:
+                return f"Skipped: you already did exactly this and {_NO_CHANGE}. Do something different, or tell the user what is blocking."
+            return _run_tool(conv, name, args, last)
+
+        for call, name, _ in parsed_calls:
+            yield {"type": "tool", "name": name, "phase": "start"}
+        if parallel:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=min(8, len(parsed_calls))) as pool:
+                results = list(pool.map(execute_call, parsed_calls))
+        else:
+            results = [execute_call(item) for item in parsed_calls]
+
+        for (call, name, args), result in zip(parsed_calls, results):
+            key = name + json.dumps(args, sort_keys=True)
+            if _NO_CHANGE in result:
+                no_change.add(key)
+            if name == "desktop_click":
+                stalled = stalled + 1 if _NO_CHANGE in result else 0
             changed_any = changed_any or "; the page changed" in result
             unverified = (unverified or _NO_CHANGE in result) and not changed_any
-            yield {"type": "tool", "name": fn.get("name", ""), "phase": "end"}
+            yield {"type": "tool", "name": name, "phase": "end"}
             logger.warning(
                 "ultron tool %s %s -> %s",
-                fn.get("name"),
+                name,
                 json.dumps(args)[:200],
                 result[:160].replace("\n", " "),
             )

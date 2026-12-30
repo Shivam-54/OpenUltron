@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import collections
 import ctypes
-import ctypes.wintypes as w
 import logging
+import sys
 import threading
 import time
+from typing import Any
 
 import numpy as np
 from PIL import Image
@@ -28,35 +29,29 @@ TIP = (70, 60)  # where the dart's tip sits inside it
 LINGER_S = 2.5  # the "done" chip stays this long after a run
 _thread: threading.Thread | None = None
 
+if sys.platform == "win32":
+    import ctypes.wintypes as w
 
-class _BMI(ctypes.Structure):  # BITMAPINFOHEADER (no colour table for 32-bit)
-    _fields_ = [
-        ("size", w.DWORD),
-        ("width", w.LONG),
-        ("height", w.LONG),
-        ("planes", w.WORD),
-        ("bits", w.WORD),
-        ("compression", w.DWORD),
-        ("image_size", w.DWORD),
-        ("xppm", w.LONG),
-        ("yppm", w.LONG),
-        ("used", w.DWORD),
-        ("important", w.DWORD),
-    ]
+    class _BMI(ctypes.Structure):  # BITMAPINFOHEADER (no colour table for 32-bit)
+        _fields_ = [
+            ("size", w.DWORD), ("width", w.LONG), ("height", w.LONG),
+            ("planes", w.WORD), ("bits", w.WORD), ("compression", w.DWORD),
+            ("image_size", w.DWORD), ("xppm", w.LONG), ("yppm", w.LONG),
+            ("used", w.DWORD), ("important", w.DWORD),
+        ]
 
-
-class _Blend(ctypes.Structure):
-    _fields_ = [
-        ("op", ctypes.c_byte),
-        ("flags", ctypes.c_byte),
-        ("alpha", ctypes.c_ubyte),
-        ("format", ctypes.c_byte),
-    ]
+    class _Blend(ctypes.Structure):
+        _fields_ = [
+            ("op", ctypes.c_byte), ("flags", ctypes.c_byte),
+            ("alpha", ctypes.c_ubyte), ("format", ctypes.c_byte),
+        ]
 
 
 def start() -> None:
     """Start the overlay thread once; it shows itself only while Pilot works."""
     global _thread
+    if sys.platform != "win32":
+        return
     if _thread is None or not _thread.is_alive():
         _thread = threading.Thread(target=_run, daemon=True, name="pilot-cursor")
         _thread.start()
@@ -81,7 +76,7 @@ def _run() -> None:
         logger.warning("Pilot cursor stopped", exc_info=True)
 
 
-def _windows() -> tuple[ctypes.WinDLL, ctypes.WinDLL]:
+def _windows() -> tuple[Any, Any]:
     """user32 and gdi32 with handle types: without them ctypes cuts handles to 32 bits
     and the cursor vanishes whenever Windows hands out a bigger one."""
     u32, g32 = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")  # our own copies
