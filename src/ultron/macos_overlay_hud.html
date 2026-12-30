@@ -395,81 +395,179 @@ body.expanded #replyWrap { display: block; }
   const ultronLineVerts = lineVerts;
   const ultronPointVerts = pointVerts;
 
-  // Vision's disciplined Mind Stone geometry uses the same interleaved vertex format.
+  // Vision: Liquid-gold plasma singularity, flowing 3D synaptic aurora, subtle prominence currents, equatorial bokeh nebula & feathery corona.
   const visionLineVerts = [];
   const visionPointVerts = [];
   const visionLine = (a, b, energy, group) => visionLineVerts.push(
     a[0], a[1], a[2], energy, 1, group, b[0], b[1], b[2], energy, 1, group
   );
   const visionPoint = (p, energy, size, group) => visionPointVerts.push(p[0], p[1], p[2], energy, size, group);
-  const stone = [
-    [0, 0.265, 0], [0, -0.265, 0], [0.225, 0, 0], [-0.225, 0, 0],
-    [0, 0, 0.225], [0, 0, -0.225]
-  ];
-  const stoneEdges = [[0,2],[0,3],[0,4],[0,5],[1,2],[1,3],[1,4],[1,5],[2,4],[4,3],[3,5],[5,2]];
-  for (const [a, b] of stoneEdges) visionLine(stone[a], stone[b], 0.82, 0);
-  for (const p of stone) visionPoint(p, 0.96, 2.1, 0);
-  for (const p of [[0,0.13,0],[0,-0.13,0],[0.11,0,0],[-0.11,0,0],[0,0,0.11],[0,0,-0.11]]) visionPoint(p, 0.38, 1.15, 0);
+  let vSeed = 91827;
+  const vRand = () => { vSeed = (vSeed * 16807) % 2147483647; return (vSeed - 1) / 2147483646; };
 
-  // Inner molecular constellation suspended around the Mind Stone crystal (clear breathing air at r < 0.34).
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  const shells = [[0.42, 64, 1], [0.58, 128, 2], [0.71, 168, 2]];
-  for (const [baseR, count, grp] of shells) {
-    const shellPts = [];
-    for (let i = 0; i < count; i++) {
-      const y = 1 - 2 * (i + 0.5) / count;
-      const rXZ = Math.sqrt(Math.max(0, 1 - y * y));
-      const a = i * goldenAngle + baseR * 5.0;
-      const jitter = 1.0 + 0.045 * Math.sin(i * 3.17 + baseR * 11.0);
-      const r = baseR * jitter;
-      const p = [Math.cos(a) * rXZ * r, y * r, Math.sin(a) * rXZ * r];
-      shellPts.push(p);
-      visionPoint(p, 0.30 + 0.28 * (0.5 + 0.5 * Math.sin(i * 2.13 + baseR * 7.0)), grp === 1 ? 1.35 : 1.0 + (i % 3) * 0.22, grp);
+  // Group 0 (Core): Option 1's layered liquid-gold plasma heart sharpened with Option 2's hot singularity center & silky lensing shimmer.
+  for (let i = 0; i < 340; i++) {
+    const u = vRand() * 2 - 1;
+    const a = vRand() * Math.PI * 2;
+    const sq = Math.sqrt(Math.max(0, 1 - u * u));
+    const shellBias = Math.pow(vRand(), 1.55);
+    const r = 0.022 + shellBias * 0.195;
+    const squashY = 0.90 + 0.16 * vRand();
+    const p = [Math.cos(a) * sq * r, u * r * squashY, Math.sin(a) * sq * r];
+    const heat = 1.0 - shellBias * 0.44;
+    visionPoint(p, 0.54 + heat * 0.46, 0.85 + (1.0 - shellBias) * 1.22, 0);
+  }
+  // Delicate open photon-ring lensing wisps hugging the liquid-gold plasma heart.
+  for (let w = 0; w < 5; w++) {
+    const wr = 0.115 + w * 0.021;
+    const rx = (vRand() - 0.5) * 1.6, ry = (vRand() - 0.5) * 1.6, rz = (vRand() - 0.5) * 1.2;
+    const startA = vRand() * Math.PI * 2;
+    const span = (0.78 + vRand() * 0.58) * Math.PI;
+    let prev = null;
+    for (let i = 0; i <= 44; i++) {
+      const f = i / 44;
+      const a = startA + f * span;
+      const taper = Math.sin(f * Math.PI);
+      const rMod = wr + Math.sin(f * Math.PI * 3.0 + w) * 0.007;
+      const p = rotVec([Math.cos(a) * rMod, Math.sin(a) * rMod, Math.sin(a * 2.0 + w) * 0.010], rx, ry, rz);
+      if (prev) visionLine(prev, p, 0.16 + taper * 0.28, 0);
+      prev = p;
     }
-    const maxDistSq = baseR < 0.5 ? 0.048 : (baseR < 0.65 ? 0.042 : 0.036);
-    for (let i = 0; i < shellPts.length; i++) {
-      const nearest = [];
-      for (let j = 0; j < shellPts.length; j++) {
-        if (i === j) continue;
-        const a = shellPts[i], b = shellPts[j];
-        const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
-        nearest.push([dx * dx + dy * dy + dz * dz, j]);
-      }
-      nearest.sort((a, b) => a[0] - b[0]);
-      for (const [dSq, j] of nearest.slice(0, 2)) {
-        if (j > i && dSq < maxDistSq) visionLine(shellPts[i], shellPts[j], grp === 1 ? 0.26 : 0.19, grp);
+  }
+
+  // Groups 1 & 2 (Body - Primary): 14 flowing, 3-strand curved 3D synaptic aurora ribbons from Option 1 with calm bokeh nodes.
+  for (let s = 0; s < 14; s++) {
+    const isInner = s < 7;
+    const grp = isInner ? 1 : 2;
+    const baseR = isInner ? 0.30 + vRand() * 0.21 : 0.51 + vRand() * 0.24;
+    const rx = (vRand() - 0.5) * 2.4;
+    const ry = (vRand() - 0.5) * 2.4;
+    const rz = (vRand() - 0.5) * 1.6;
+    const startA = vRand() * Math.PI * 2;
+    const span = (0.85 + vRand() * 0.78) * Math.PI;
+    const waveFreq = 1.6 + vRand() * 1.4;
+    const waveAmpR = isInner ? 0.038 : 0.048;
+    const waveAmpZ = isInner ? 0.068 : 0.088;
+    const phase = vRand() * Math.PI * 2;
+    const strands = 3;
+    const segs = 68;
+    for (let st = 0; st < strands; st++) {
+      const offsetFrac = st - 1;
+      const rOff = offsetFrac * (isInner ? 0.014 : 0.018);
+      const zOff = offsetFrac * 0.016;
+      const strandAlpha = st === 1 ? 1.0 : 0.62;
+      let prev = null;
+      for (let i = 0; i <= segs; i++) {
+        const f = i / segs;
+        const a = startA + f * span;
+        const taper = Math.pow(Math.sin(f * Math.PI), 0.78);
+        const r = baseR + rOff + Math.sin(a * waveFreq + phase) * waveAmpR;
+        const z = zOff + Math.cos(a * (waveFreq * 0.85) + phase * 1.3) * waveAmpZ;
+        const p = rotVec([Math.cos(a) * r, Math.sin(a) * r, z], rx, ry, rz);
+        if (prev) visionLine(prev, p, (isInner ? 0.14 : 0.11) + taper * (isInner ? 0.30 : 0.24) * strandAlpha, grp);
+        if (st === 1 && i > 3 && i < segs - 3 && i % 6 === 0 && vRand() > 0.25) {
+          const drift = [
+            p[0] + (vRand() - 0.5) * 0.024,
+            p[1] + (vRand() - 0.5) * 0.024,
+            p[2] + (vRand() - 0.5) * 0.024
+          ];
+          visionPoint(drift, 0.36 + taper * 0.44, 1.15 + vRand() * 1.05, grp);
+        }
+        prev = p;
       }
     }
   }
-  // Six crisp radial synaptic tethers linking the Mind Stone tips to the inner molecular shell.
-  for (const tip of stone) {
-    const dir = Math.hypot(tip[0], tip[1], tip[2]) || 1;
-    const start = [tip[0] * 1.18, tip[1] * 1.18, tip[2] * 1.18];
-    const end = [tip[0] / dir * 0.42, tip[1] / dir * 0.42, tip[2] / dir * 0.42];
-    visionLine(start, end, 0.36, 1);
+
+  // Groups 1 & 2 (Body - Accent): 6 delicate, wide-twisted solar-prominence currents from Option 2 weaving softly through the aurora (zero rigid cage).
+  for (let k = 0; k < 6; k++) {
+    const grp = k < 3 ? 1 : 2;
+    const basePhi = (k / 6) * Math.PI * 2 + 0.35 + (vRand() - 0.5) * 0.25;
+    const L = k < 3 ? 0.52 + vRand() * 0.12 : 0.68 + vRand() * 0.14;
+    const twist = (k % 2 === 0 ? 1 : -1) * (0.65 + vRand() * 0.45);
+    const tiltX = (vRand() - 0.5) * 0.48;
+    const tiltZ = (vRand() - 0.5) * 0.48;
+    const thetaMin = 0.28;
+    const thetaMax = Math.PI - 0.28;
+    let prev = null;
+    for (let i = 0; i <= 54; i++) {
+      const f = i / 54;
+      const theta = thetaMin + f * (thetaMax - thetaMin);
+      const sT = Math.sin(theta);
+      const cT = Math.cos(theta);
+      const r = Math.max(0.16, L * sT * sT + 0.16 * (1.0 - sT * sT));
+      const phi = basePhi + twist * cT + Math.sin(f * Math.PI * 2.0 + k) * 0.08;
+      const p = rotVec([r * sT * Math.cos(phi), r * cT, r * sT * Math.sin(phi)], tiltX, 0, tiltZ);
+      const taper = Math.pow(Math.sin(f * Math.PI), 0.85);
+      if (prev) visionLine(prev, p, 0.09 + taper * 0.24, grp);
+      if (i > 4 && i < 50 && i % 9 === 0 && vRand() > 0.35) {
+        visionPoint(p, 0.34 + taper * 0.40, 1.0 + vRand() * 0.85, grp);
+      }
+      prev = p;
+    }
   }
 
-  // Three clean celestial armillary rings positioned OUTSIDE the molecular cloud with degree ticks.
-  const armillary = [
-    [0.82, 0.28, 0.0, 0.16],
-    [0.90, -0.34, 0.22, -0.20],
-    [0.97, 0.12, -0.26, 0.08]
-  ];
-  for (let ring = 0; ring < armillary.length; ring++) {
-    const [radius, rx, ry, rz] = armillary[ring];
-    let previous = null;
-    for (let i = 0; i <= 216; i++) {
-      const angle = i / 216 * Math.PI * 2;
-      const p = rotVec([Math.cos(angle) * radius, Math.sin(angle) * radius, 0], rx, ry, rz);
-      if (previous) visionLine(previous, p, ring === 1 ? 0.46 : 0.36, 3);
-      if (i % 9 === 0) {
-        const major = i % 27 === 0;
-        const tickLen = major ? 0.036 : 0.017;
-        const tick = rotVec([Math.cos(angle) * (radius + tickLen), Math.sin(angle) * (radius + tickLen), 0], rx, ry, rz);
-        visionLine(p, tick, major ? 0.48 : 0.26, 3);
-        if (major) visionPoint(tick, 0.56, 1.35, 3);
+  // Group 3 (Outer Edge): Option 1's equatorial bokeh nebula veil + feathery corona arcs + whisper-soft polar aurora wisps.
+  for (let i = 0; i < 340; i++) {
+    const a = vRand() * Math.PI * 2;
+    const g = (vRand() + vRand() + vRand() - 1.5) / 1.5;
+    const lat = g * 0.62;
+    const r = 0.68 + vRand() * 0.31;
+    const cLat = Math.cos(lat);
+    const p = [Math.cos(a) * cLat * r, Math.sin(lat) * r, Math.sin(a) * cLat * r];
+    const eqBoost = Math.max(0, 1.0 - Math.abs(g) * 0.85);
+    visionPoint(p, 0.18 + eqBoost * 0.40 * (0.55 + 0.45 * vRand()), 0.78 + vRand() * 1.25, 3);
+  }
+  for (let i = 0; i < 100; i++) {
+    const u = vRand() * 2 - 1;
+    const a = vRand() * Math.PI * 2;
+    const sq = Math.sqrt(Math.max(0, 1 - u * u));
+    const r = 0.76 + vRand() * 0.24;
+    visionPoint([Math.cos(a) * sq * r, u * r, Math.sin(a) * sq * r], 0.18 + vRand() * 0.32, 0.72 + vRand() * 0.85, 3);
+  }
+  // Ten staggered, open feathery corona light-arcs with tapered faded ends.
+  for (let k = 0; k < 10; k++) {
+    const rBase = 0.81 + vRand() * 0.17;
+    const rx = (vRand() - 0.5) * 1.35;
+    const ry = (vRand() - 0.5) * 1.35;
+    const rz = (vRand() - 0.5) * 1.05;
+    const startA = vRand() * Math.PI * 2;
+    const span = (0.42 + vRand() * 0.62) * Math.PI;
+    const layers = vRand() > 0.35 ? 2 : 1;
+    for (let ly = 0; ly < layers; ly++) {
+      const rLayer = rBase + ly * 0.016;
+      const eMult = ly === 0 ? 1.0 : 0.52;
+      let prev = null;
+      for (let i = 0; i <= 48; i++) {
+        const f = i / 48;
+        const a = startA + f * span;
+        const taper = Math.pow(Math.sin(f * Math.PI), 1.15);
+        const r = rLayer + Math.sin(f * Math.PI * 2.0 + k) * 0.010;
+        const p = rotVec([Math.cos(a) * r, Math.sin(a) * r, Math.sin(f * Math.PI) * 0.018 * (ly === 0 ? 1 : -1)], rx, ry, rz);
+        if (prev && taper > 0.05) visionLine(prev, p, taper * 0.40 * eMult, 3);
+        prev = p;
       }
-      previous = p;
+    }
+  }
+  // Four ultra-delicate polar aurora wisps gently crowning the north and south poles.
+  for (let pIdx = 0; pIdx < 4; pIdx++) {
+    const sign = pIdx < 2 ? 1 : -1;
+    const basePhi = (pIdx % 2) * Math.PI + 0.6 + vRand() * 0.8;
+    const flare = 0.28 + vRand() * 0.25;
+    const curl = (vRand() - 0.5) * 0.75;
+    let prev = null;
+    for (let i = 0; i <= 30; i++) {
+      const f = i / 30;
+      const r = 0.34 + f * 0.58;
+      const polarAngle = 0.16 + f * flare;
+      const phi = basePhi + f * curl;
+      const p = [
+        Math.sin(polarAngle) * Math.cos(phi) * r,
+        sign * Math.cos(polarAngle) * r,
+        Math.sin(polarAngle) * Math.sin(phi) * r
+      ];
+      const fade = Math.sin(f * Math.PI) * (1.0 - f * 0.35);
+      if (prev && fade > 0.05) visionLine(prev, p, 0.06 + fade * 0.24, 3);
+      prev = p;
     }
   }
 
@@ -657,6 +755,20 @@ body.expanded #replyWrap { display: block; }
           cos(uTime * (1.9 + ch2 * 3.5) + ch3 * 24.0),
           sin(uTime * (2.5 + ch3 * 3.2) + ch1 * 24.0)
         ) * amp;
+      }
+
+      // Vision-only calm orbital plasma swirl & synchronized breathing bokeh drift (zero frantic jitter).
+      if (uIsVision > 0.5 && (uMorph < 0.001 || (uMorphRole > 1.5 && uMorphRole < 2.5) || (uMorphRole > 3.5 && uMorphRole < 4.5))) {
+        if (aGroup < 0.5) {
+          float vOrbit = uTime * (0.28 + 0.18 * (1.0 - clamp(origR * 3.8, 0.0, 1.0)));
+          p.xz *= rot(vOrbit);
+          p.yz *= rot(sin(uTime * 0.35 + origR * 8.0) * 0.10);
+        } else if (uIsPoints > 0.5) {
+          float bPhase = origR * 3.4 - uTime * 1.15;
+          float bDrift = 1.0 + 0.022 * sin(bPhase);
+          p *= bDrift;
+          p.y += sin(uTime * 0.55 + origR * 5.0 + aGroup) * 0.012;
+        }
       }
 
       // Step 1: Pure straight-vertical 360 spin (zero tilt); front sweeps left-to-right around Y.
