@@ -47,6 +47,30 @@ def _install_access_log_filter() -> None:
     access_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, _QuietPollFilter) for f in access_logger.filters):
         access_logger.addFilter(_QuietPollFilter())
+    ultron_logger = logging.getLogger("ultron")
+    try:
+        from ultron.cli.log_config import SanitizingFormatter
+
+        formatter: logging.Formatter = SanitizingFormatter(
+            "%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S"
+        )
+    except Exception:
+        formatter = logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S"
+        )
+    console_handlers = [
+        h
+        for h in ultron_logger.handlers
+        if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+    ]
+    if console_handlers:
+        for h in console_handlers:
+            h.setFormatter(formatter)
+    else:
+        handler = logging.StreamHandler()
+        handler.setFormatter(formatter)
+        ultron_logger.addHandler(handler)
+    ultron_logger.propagate = False
 
 
 class DaemonServer(uvicorn.Server):

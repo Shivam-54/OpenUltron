@@ -1308,17 +1308,29 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     messages, own_browser, model, effort, waits, local_down, spare=spare
                 )
             )
-        logger.warning(
-            "ultron brain fail model=%s spare=%s err=%s: %s",
-            model_id,
-            spare,
-            type(exc).__name__,
-            redact(str(exc)[:200]),
-        )
+        elapsed_ms = int((time.time() - t) * 1000)
+        err_line = redact(str(exc).splitlines()[0] if str(exc) else "")[:160]
         if content or calls:
+            logger.warning(
+                "ultron brain fail model=%s spare=%s ms=%d err=%s: %s",
+                model_id,
+                spare,
+                elapsed_ms,
+                type(exc).__name__,
+                err_line,
+            )
             raise
         if model != CLOUD_MODEL and not spare:
-            _say_route("cloud", f"{model} failed ({exc}); asking {CLOUD_MODEL}")
+            logger.warning(
+                "ultron brain fail model=%s spare=%s ms=%d err=%s: %s -> %s",
+                model_id,
+                spare,
+                elapsed_ms,
+                type(exc).__name__,
+                err_line,
+                CLOUD_MODEL,
+            )
+            _say_route("cloud", f"{model} failed ({err_line}); asking {CLOUD_MODEL}")
             return (
                 yield from _chat_stream(
                     _unsigned(messages), own_browser, CLOUD_MODEL, effort
@@ -1331,7 +1343,15 @@ def _chat_stream(  # -> Generator[str, None, dict]
         ):
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
         if other := _spare_model(url, model_id, exc):
-            logger.warning("%s failed (%s); asking %s", model_id, exc, other)
+            logger.warning(
+                "ultron brain fail model=%s spare=%s ms=%d err=%s: %s -> %s",
+                model_id,
+                spare,
+                elapsed_ms,
+                type(exc).__name__,
+                err_line,
+                other,
+            )
             return (
                 yield from _chat_stream(
                     _unsigned(messages),
@@ -1343,6 +1363,14 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     spare=True,
                 )
             )
+        logger.warning(
+            "ultron brain fail model=%s spare=%s ms=%d err=%s: %s",
+            model_id,
+            spare,
+            elapsed_ms,
+            type(exc).__name__,
+            err_line,
+        )
         local_exc = None
         if not local_down:
             _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")

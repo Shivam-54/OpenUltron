@@ -168,7 +168,7 @@ def test_chat_stream_logs_pass_and_fail(monkeypatch, caplog):
 
     class _FailStream:
         def __enter__(self):
-            raise httpx.ReadTimeout("read timed out")
+            raise httpx.ReadTimeout("read timed out\nFor more information check: https://example.com")
 
         def __exit__(self, exc_type, exc, tb):
             return False
@@ -180,7 +180,42 @@ def test_chat_stream_logs_pass_and_fail(monkeypatch, caplog):
             list(ultron_brain._chat_stream([{"role": "user", "content": "hey"}], waits=()))
         except ultron_brain._NoBrain:
             pass
-    assert any(
-        "ultron brain fail model=gemini-3.5-flash-lite" in r.message and "ReadTimeout" in r.message
-        for r in caplog.records
-    )
+    fail_logs = [r.message for r in caplog.records if "ultron brain fail" in r.message]
+    assert len(fail_logs) == 1
+    assert "model=gemini-3.5-flash-lite" in fail_logs[0]
+    assert "ms=" in fail_logs[0]
+    assert "ReadTimeout: read timed out" in fail_logs[0]
+    assert "For more information" not in fail_logs[0]
+
+
+def test_install_access_log_filter_updates_existing_console_handler_without_duplicating():
+    import io
+    import logging
+
+    from ultron.server.daemon import _install_access_log_filter
+
+    logger = logging.getLogger("ultron")
+    saved_handlers = list(logger.handlers)
+    saved_propagate = logger.propagate
+    saved_level = logger.level
+    stream = io.StringIO()
+    try:
+        logger.handlers.clear()
+        logger.setLevel(logging.WARNING)
+        existing = logging.StreamHandler(stream)
+        existing.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        logger.addHandler(existing)
+
+        _install_access_log_filter()
+        _install_access_log_filter()
+
+        assert len(logger.handlers) == 1
+        logging.getLogger("ultron.server.ultron_brain").warning("ultron brain ok model=test")
+        lines = [line for line in stream.getvalue().splitlines() if line.strip()]
+        assert len(lines) == 1
+        assert "WARNING ultron.server.ultron_brain: ultron brain ok model=test" in lines[0]
+        assert lines[0][2] == ":" and lines[0][5] == ":"
+    finally:
+        logger.handlers[:] = saved_handlers
+        logger.propagate = saved_propagate
+        logger.setLevel(saved_level)
