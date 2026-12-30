@@ -745,6 +745,12 @@ def _guard_prompt() -> str:
     return (
         _GUARD_INTRO
         + (_GUARD_DESKTOP if desktop_control_enabled() else "")
+        + (
+            "On macOS, you can use Dark Mode, Wi-Fi, battery, notifications, screen vision, sleep, and iMessage tools; sleep and sending messages require confirmation. "
+            if sys.platform == "darwin"
+            and not _env_disabled("ULTRON_DISABLE_MACOS_TOOLS")
+            else ""
+        )
         + _GUARD_CORE_TOOLS
         + (_GUARD_BUGBOUNTY if _bugbounty_enabled() else "")
         + _GUARD_OUTRO
@@ -774,6 +780,10 @@ def _modules() -> tuple[Any, ...]:
         from ultron.server import desktop_control
 
         modules.insert(2, desktop_control)
+    if sys.platform == "darwin" and not _env_disabled("ULTRON_DISABLE_MACOS_TOOLS"):
+        from ultron.server import macos_tools
+
+        modules.append(macos_tools)
     if _bugbounty_enabled():
         from ultron.server import bugbounty
 
