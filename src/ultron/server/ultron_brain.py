@@ -1228,6 +1228,8 @@ def _chat_stream(  # -> Generator[str, None, dict]
         if "api.openai.com" in url or "api.anthropic.com" in url:
             body.pop("temperature")
     content, calls, t = "", {}, time.time()
+    prompt_chars = sum(len(str(m.get("content") or "")) for m in body["messages"])
+    tool_count = len(body.get("tools") or ())
     try:
         with httpx.stream(
             "POST",
@@ -1260,10 +1262,20 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     continue
                 if not _BRAIN.get("t") or _BRAIN["t"] != t:  # first chunk
                     _say_route("cloud")
+                    ttft_ms = int((time.time() - t) * 1000)
+                    resolved_model = chunk.get("model", "") or model_id
                     _BRAIN.update(
                         t=t,
-                        model=chunk.get("model", ""),
-                        ms=int((time.time() - t) * 1000),
+                        model=resolved_model,
+                        ms=ttft_ms,
+                    )
+                    logger.warning(
+                        "ultron brain ok model=%s spare=%s ttft_ms=%d tools=%d prompt_chars=%d",
+                        resolved_model,
+                        spare,
+                        ttft_ms,
+                        tool_count,
+                        prompt_chars,
                     )
                 choice = (chunk.get("choices") or [{}])[0]
                 delta = choice.get("delta") or choice.get("message") or {}
@@ -1296,6 +1308,13 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     messages, own_browser, model, effort, waits, local_down, spare=spare
                 )
             )
+        logger.warning(
+            "ultron brain fail model=%s spare=%s err=%s: %s",
+            model_id,
+            spare,
+            type(exc).__name__,
+            redact(str(exc)[:200]),
+        )
         if content or calls:
             raise
         if model != CLOUD_MODEL and not spare:

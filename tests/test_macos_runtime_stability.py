@@ -90,3 +90,97 @@ def test_history_endpoint_deduplicates_overlay_entries(tmp_path, monkeypatch):
     assert ultron_brain.ultron_history_add(_LOCAL_REQUEST, {"entries": entries}) == {"added": 0}
     got = ultron_brain.ultron_history(_LOCAL_REQUEST)
     assert [entry["id"] for entry in got["entries"]] == [entry["id"] for entry in entries]
+
+
+def test_quiet_poll_filter_hides_200_polls_and_keeps_errors_and_real_requests():
+    import logging
+
+    from ultron.server.daemon import _QuietPollFilter
+
+    filt = _QuietPollFilter()
+
+    def make_record(method, path, status):
+        return logging.LogRecord(
+            "uvicorn.access",
+            logging.INFO,
+            __file__,
+            1,
+            '%s - "%s %s HTTP/%s" %d',
+            ("127.0.0.1:50000", method, path, "1.1", status),
+            None,
+        )
+
+    assert not filt.filter(make_record("GET", "/v1/ultron/presence", 200))
+    assert not filt.filter(make_record("GET", "/v1/ultron/events?client=hud&listening=0", 200))
+    assert not filt.filter(make_record("GET", "/health", 200))
+    assert filt.filter(make_record("GET", "/v1/ultron/presence", 500))
+    assert filt.filter(make_record("GET", "/v1/ultron/stats", 403))
+    assert filt.filter(make_record("POST", "/v1/ultron/reply/stream", 200))
+    assert filt.filter(make_record("POST", "/v1/ultron/speak", 503))
+
+
+def test_chat_stream_logs_pass_and_fail(monkeypatch, caplog):
+    import json
+    import logging
+
+    import httpx
+
+    monkeypatch.setattr(
+        ultron_brain,
+        "_endpoint",
+        lambda model: (
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            {"Authorization": "Bearer k"},
+            "gemini-3.5-flash-lite",
+        ),
+    )
+
+    class _FakeStream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            payload = json.dumps(
+                {
+                    "model": "gemini-3.5-flash-lite",
+                    "choices": [{"delta": {"content": "Hello."}}],
+                }
+            )
+            yield f"data: {payload}"
+            yield "data: [DONE]"
+
+    monkeypatch.setattr(ultron_brain.httpx, "stream", lambda *a, **k: _FakeStream())
+    with caplog.at_level(logging.WARNING, logger="ultron.server.ultron_brain"):
+        out = "".join(ultron_brain._chat_stream([{"role": "user", "content": "hey"}]))
+    assert out == "Hello."
+    assert any(
+        "ultron brain ok model=gemini-3.5-flash-lite" in r.message and "ttft_ms=" in r.message
+        for r in caplog.records
+    )
+
+    caplog.clear()
+
+    class _FailStream:
+        def __enter__(self):
+            raise httpx.ReadTimeout("read timed out")
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(ultron_brain.httpx, "stream", lambda *a, **k: _FailStream())
+    monkeypatch.setattr(ultron_brain, "_local_stream", lambda msgs: (_ for _ in ()).throw(ultron_brain._NoBrain("offline")))
+    with caplog.at_level(logging.WARNING, logger="ultron.server.ultron_brain"):
+        try:
+            list(ultron_brain._chat_stream([{"role": "user", "content": "hey"}], waits=()))
+        except ultron_brain._NoBrain:
+            pass
+    assert any(
+        "ultron brain fail model=gemini-3.5-flash-lite" in r.message and "ReadTimeout" in r.message
+        for r in caplog.records
+    )
