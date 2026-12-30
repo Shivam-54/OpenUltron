@@ -683,6 +683,11 @@ _GUARD_INTRO = (
     "browser_read, browser_click, browser_type, browser_key, browser_devtools), only when the user asks for "
     "Ultron's browser. "
 )
+_GUARD_INTRO_MAC = (
+    "You have tools for live data (get_weather, web_search), Gmail (check_email, draft_email), "
+    "app usage (app_usage), and PC control (open_website, system_status), plus Ultron's separate browser (browser_open, "
+    "browser_read, browser_click, browser_type, browser_key, browser_devtools), only when the user asks for Ultron's browser. "
+)
 _GUARD_DESKTOP = (
     "For any desktop app, a page in the user's own browser (Edge/Chrome, e.g. after open_website) "
     "or a browser's own pop-ups/prompts, use desktop_elements then desktop_click "
@@ -700,6 +705,12 @@ _GUARD_CORE_TOOLS = (
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
     "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
     "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc and power. "
+)
+_GUARD_CORE_TOOLS_MAC = (
+    "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
+    "Google Calendar (calendar_events, add_calendar_event), morning_brief, private local read_screen, and files "
+    "(find_files, open_file, move_file). For Mac volume and media use macos_volume and macos_media; for brightness, "
+    "screen lock, clipboard and sleep use macos_brightness, macos_lock_screen, macos_clipboard and macos_sleep. "
 )
 _GUARD_BUGBOUNTY = (
     "For authorized bug-bounty work you have bugbounty_scope (start/show a session for a program the user is "
@@ -749,20 +760,21 @@ def _bugbounty_enabled() -> bool:
 
 
 def _guard_prompt() -> str:
+    is_darwin = sys.platform == "darwin"
+    is_mac_tools = is_darwin and not _env_disabled("ULTRON_DISABLE_MACOS_TOOLS")
     return (
-        _GUARD_INTRO
+        (_GUARD_INTRO_MAC if is_mac_tools else _GUARD_INTRO)
         + (
-            (_GUARD_DESKTOP_MAC if sys.platform == "darwin" else _GUARD_DESKTOP)
+            (_GUARD_DESKTOP_MAC if is_darwin else _GUARD_DESKTOP)
             if desktop_control_enabled()
             else ""
         )
         + (
             "On macOS, you can use Dark Mode, Wi-Fi, battery, notifications, screen vision, sleep, iMessage, volume, brightness, Bluetooth, clipboard, Spotlight, screen lock, apps, Notes, Reminders, Calendar, Mail, browser tabs, media, Finder, Shortcuts, and Contacts. Sleep, iMessage, screen lock, quitting apps, Calendar event creation, sending Mail, closing tabs, moving files to Trash, and running Shortcuts require confirmation. "
-            if sys.platform == "darwin"
-            and not _env_disabled("ULTRON_DISABLE_MACOS_TOOLS")
+            if is_mac_tools
             else ""
         )
-        + _GUARD_CORE_TOOLS
+        + (_GUARD_CORE_TOOLS_MAC if is_mac_tools else _GUARD_CORE_TOOLS)
         + (_GUARD_BUGBOUNTY if _bugbounty_enabled() else "")
         + _GUARD_OUTRO
     )
@@ -805,8 +817,19 @@ def _modules() -> tuple[Any, ...]:
     return tuple(modules)
 
 
+_DARWIN_PRUNED_TOOLS = frozenset(
+    {
+        "open_app", "close_app", "startup_apps", "set_startup_app", "clean_temp_files",
+        "media_control", "set_brightness", "lock_pc", "read_clipboard", "power",
+    }
+)
+
+
 def _all_tools() -> list[dict[str, Any]]:
-    return TOOLS + [t for m in _modules() for t in m.TOOLS]
+    tools = TOOLS + [t for m in _modules() for t in m.TOOLS]
+    if sys.platform == "darwin" and not _env_disabled("ULTRON_DISABLE_MACOS_TOOLS"):
+        tools = [t for t in tools if t["function"]["name"] not in _DARWIN_PRUNED_TOOLS]
+    return tools
 
 
 _TOOLS_LOCK = threading.Lock()  # two quick clicks in the HUD must not lose one

@@ -910,6 +910,12 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "set_brightness":
         level = max(0, min(int(args.get("level") or 0), 100))
+        if sys.platform == "darwin":
+            from ultron.server import macos_tools
+
+            return macos_tools.run(
+                "macos_brightness", {"action": "set", "level": level}, said
+            )
         r = subprocess.run(
             [
                 "powershell",
@@ -1011,9 +1017,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             "reboot": "restart",
         }.get(action, action)
         if action not in ("sleep", "restart", "shut down"):
-            return "I can sleep, restart or shut down the PC."
+            return "I can sleep, restart or shut down this Mac." if sys.platform == "darwin" else "I can sleep, restart or shut down the PC."
         return {
-            "confirm": f"I'm about to {action} the PC. Unsaved work may be lost. Say yes to {action}, or cancel.",
+            "confirm": f"I'm about to {action} {'this Mac' if sys.platform == 'darwin' else 'the PC'}. Unsaved work may be lost. Say yes to {action}, or cancel.",
             "action": "power",
             "args": {"action": action},
         }
@@ -1031,21 +1037,9 @@ def execute(action: str, args: dict[str, Any]) -> str:
         return f"Opened {Path(args['path']).name}."
     if action == "lock_pc":
         if sys.platform == "darwin":
-            try:
-                result = subprocess.run(
-                    ["pmset", "displaysleepnow"], capture_output=True, text=True, timeout=10, check=False
-                )
-            except (OSError, subprocess.SubprocessError):
-                result = subprocess.CompletedProcess(["pmset", "displaysleepnow"], 127, "", "pmset unavailable")
-            if result.returncode != 0:
-                fallback = "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession"
-                try:
-                    result = subprocess.run(
-                        [fallback, "-suspend"], capture_output=True, text=True, timeout=10, check=False
-                    )
-                except (OSError, subprocess.SubprocessError):
-                    return "I couldn't lock the Mac."
-            return "Mac locked." if result.returncode == 0 else "I couldn't lock the Mac."
+            from ultron.server import macos_tools
+
+            return macos_tools.execute("lock_screen", {})
         ctypes.windll.user32.LockWorkStation()
         return "PC locked."
     if action == "move_file":
@@ -1056,6 +1050,13 @@ def execute(action: str, args: dict[str, Any]) -> str:
         shutil.move(str(src), str(dest))
         return f"Moved {src.name} to {args['to']}."
     if action == "power":
+        if sys.platform == "darwin":
+            power_action = str(args.get("action", "")).strip().lower()
+            if power_action == "sleep":
+                from ultron.server import macos_tools
+
+                return macos_tools.execute("sleep", {})
+            return f"I can't {power_action or 'perform that power action'} on this Mac from this tool."
         cmd = {
             "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
             "restart": ["shutdown", "/r", "/t", "5"],
