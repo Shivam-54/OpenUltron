@@ -213,121 +213,182 @@ body.expanded #replyWrap { display: block; }
     pointVerts.push(p[0], p[1], p[2], e, sz, grp);
   };
 
-  // 1. Hollow iris: all geometry stays outside the clear aperture (r < 0.09).
-  for (let ring = 0; ring < 2; ring++) {
-    const rBase = 0.108 + ring * 0.027;
+  // 1. Blazing 3D stacked hollow iris core (clear dark aperture strictly inside r < 0.088).
+  const irisSpecs = [
+    [0.098, 0.000, 0.96], [0.108, 0.016, 0.86], [0.116, -0.018, 0.82],
+    [0.132, 0.010, 0.64], [0.152, -0.010, 0.46]
+  ];
+  for (let ring = 0; ring < irisSpecs.length; ring++) {
+    const [rBase, zOff, energy] = irisSpecs[ring];
     let prev = null;
     for (let i = 0; i <= 96; i++) {
       const a = (i / 96) * Math.PI * 2;
-      const r = rBase + (rand() - 0.5) * 0.003;
-      const p = [Math.cos(a) * r, Math.sin(a) * r, (rand() - 0.5) * 0.008];
-      if (prev && rand() > 0.025) pushLine(prev, p, ring === 0 ? 0.88 : 0.52, 0.0);
+      const r = rBase + (rand() - 0.5) * 0.004;
+      const p = [Math.cos(a) * r, Math.sin(a) * r, zOff + (rand() - 0.5) * 0.007];
+      if (prev && rand() > (ring < 2 ? 0.02 : 0.08)) pushLine(prev, p, energy, 0.0);
+      if (ring === 3 && i % 6 === 0 && rand() > 0.25) {
+        const tick = [Math.cos(a) * (r + 0.022), Math.sin(a) * (r + 0.022), zOff * 0.7];
+        pushLine(p, tick, 0.44, 0.0);
+      }
       prev = p;
     }
   }
+  for (let i = 0; i < 64; i++) {
+    const a = rand() * Math.PI * 2;
+    const r = 0.105 + rand() * 0.062;
+    pushPt([Math.cos(a) * r, Math.sin(a) * r, (rand() - 0.5) * 0.045], 0.68 + rand() * 0.30, 1.0 + rand() * 0.75, 0.0);
+  }
 
-  // 2. Eight crisp double-rail radial conduits with fine cross-rungs.
+  // 2. Eight multi-strand radial conduits radiating from the iris with chaotic synaptic dendrites and sparks.
   const spokeCount = 8;
   for (let s = 0; s < spokeCount; s++) {
-    const baseAngle = (s / spokeCount) * Math.PI * 2 + (rand() - 0.5) * 0.035;
-    const tiltZ = (rand() - 0.5) * 0.18;
-    const endR = 0.78 + rand() * 0.16;
-    for (const offset of [-0.010, 0.010]) {
+    const baseAngle = (s / spokeCount) * Math.PI * 2 + (rand() - 0.5) * 0.045;
+    const tiltZ = (rand() - 0.5) * 0.24;
+    const endR = 0.84 + rand() * 0.14;
+    const offsets = [-0.015, -0.005, 0.005, 0.015];
+    for (let strand = 0; strand < offsets.length; strand++) {
+      const offBase = offsets[strand];
+      const isInner = strand === 1 || strand === 2;
       let prev = null;
-      for (let i = 0; i <= 30; i++) {
-        const t = i / 30;
-        const r = 0.145 + t * (endR - 0.145);
-        const p = [Math.cos(baseAngle) * r - Math.sin(baseAngle) * offset,
-          Math.sin(baseAngle) * r + Math.cos(baseAngle) * offset,
-          t * tiltZ + (rand() - 0.5) * 0.004];
-        if (prev) pushLine(prev, p, 0.68 - t * 0.22, 1.0);
-        prev = p;
-      }
-    }
-    for (let i = 3; i < 24; i += 4) {
-      const t = i / 30, r = 0.145 + t * (endR - 0.145);
-      const cx = Math.cos(baseAngle) * r, cy = Math.sin(baseAngle) * r;
-      const px = -Math.sin(baseAngle) * 0.012, py = Math.cos(baseAngle) * 0.012;
-      pushLine([cx - px, cy - py, t * tiltZ], [cx + px, cy + py, t * tiltZ], 0.34, 1.0);
-    }
-  }
-
-  // 3. Two tilted, translucent inner circuit bands.
-  for (let layer = 0; layer < 2; layer++) {
-    const rBand = layer === 0 ? 0.36 : 0.47;
-    const rx = layer === 0 ? 0.34 : -0.48;
-    const ry = layer === 0 ? -0.27 : 0.38;
-    let prev = null;
-    for (let i = 0; i <= 144; i++) {
-      const a = (i / 144) * Math.PI * 2;
-      const n = noise3(Math.cos(a) * 2.1, Math.sin(a) * 2.1, layer * 1.6);
-      if (n < -0.16) { prev = null; continue; }
-      const r = rBand + n * 0.022;
-      const p = rotVec([Math.cos(a) * r, Math.sin(a) * r, (rand() - 0.5) * 0.025], rx, ry, 0.18);
-      if (prev && rand() > 0.10) pushLine(prev, p, 0.34 + 0.22 * Math.max(0, n), 2.0);
-      if (i % 12 === 0) {
-        const tick = rotVec([Math.cos(a) * (r + 0.018), Math.sin(a) * (r + 0.018), p[2]], rx, ry, 0.18);
-        pushLine(p, tick, 0.28, 2.0);
-      }
-      prev = p;
-    }
-  }
-
-  // 4. Four fractured outer circuit shells with sparse edge whiskers.
-  const shellTilts = [
-    [0.20, -0.12, 0.08, 0.77],
-    [-0.18, 0.25, -0.12, 0.86],
-    [1.10, 0.30, 0.20, 0.82],
-    [0.66, -0.55, 0.36, 0.91],
-  ];
-  for (let s = 0; s < shellTilts.length; s++) {
-    const [rx, ry, rz, baseR] = shellTilts[s];
-    const bands = s < 2 ? 2 : 1;
-    for (let b = 0; b < bands; b++) {
-      const rLayer = baseR + (b - (bands - 1) * 0.5) * 0.045;
-      let prev = null;
-      for (let i = 0; i <= 168; i++) {
-        const a = (i / 168) * Math.PI * 2;
-        const n = noise3(Math.cos(a) * 2.7 + s, Math.sin(a) * 2.7 + b, s * 1.9);
-        if (n < -0.10 || rand() < 0.055) { prev = null; continue; }
-        const r = rLayer + n * 0.038;
-        const pLocal = [Math.cos(a) * r, Math.sin(a) * r, (b - 0.5) * 0.035 + n * 0.025];
-        const p = rotVec(pLocal, rx, ry, rz);
-        if (prev && rand() > 0.12) pushLine(prev, p, 0.28 + 0.30 * Math.max(0, n), 3.0);
-        if (rand() > 0.94) {
-          const out = rotVec([pLocal[0] * 1.055, pLocal[1] * 1.055, pLocal[2]], rx, ry, rz);
-          pushLine(p, out, 0.25 + rand() * 0.18, 3.0);
+      for (let i = 0; i <= 34; i++) {
+        const frac = i / 34;
+        const r = 0.145 + frac * (endR - 0.145);
+        const fan = offBase * (1.0 + frac * (isInner ? 0.55 : 1.45));
+        const jitter = (rand() - 0.5) * (isInner ? 0.004 : 0.011 * frac);
+        const p = [
+          Math.cos(baseAngle) * r - Math.sin(baseAngle) * (fan + jitter),
+          Math.sin(baseAngle) * r + Math.cos(baseAngle) * (fan + jitter),
+          frac * tiltZ + (rand() - 0.5) * 0.014 * (0.4 + frac)
+        ];
+        if (prev && (isInner || rand() > 0.09)) pushLine(prev, p, (isInner ? 0.76 : 0.44) - frac * 0.24, 1.0);
+        if (isInner && i > 2 && i < 31 && rand() > 0.62) {
+          pushPt(
+            [p[0] + (rand() - 0.5) * 0.032, p[1] + (rand() - 0.5) * 0.032, p[2] + (rand() - 0.5) * 0.032],
+            0.46 + rand() * 0.46, 0.95 + rand() * 0.95, 1.0
+          );
         }
         prev = p;
       }
     }
+    // Cross-rungs and jagged chaotic offshoot filaments branching directly off each conduit.
+    for (let i = 2; i < 28; i += 3) {
+      const frac = i / 34, r = 0.145 + frac * (endR - 0.145);
+      const cx = Math.cos(baseAngle) * r, cy = Math.sin(baseAngle) * r, cz = frac * tiltZ;
+      const px = -Math.sin(baseAngle) * (0.014 + frac * 0.012), py = Math.cos(baseAngle) * (0.014 + frac * 0.012);
+      pushLine([cx - px, cy - py, cz], [cx + px, cy + py, cz], 0.36, 1.0);
+    }
+    for (let b = 0; b < 4; b++) {
+      const startR = 0.18 + rand() * 0.46;
+      let cur = [Math.cos(baseAngle) * startR, Math.sin(baseAngle) * startR, (startR / endR) * tiltZ + (rand() - 0.5) * 0.03];
+      let dirAngle = baseAngle + (rand() > 0.5 ? 1 : -1) * (0.35 + rand() * 0.85);
+      const segs = 5 + Math.floor(rand() * 6);
+      for (let j = 0; j < segs; j++) {
+        dirAngle += (rand() - 0.5) * 0.65;
+        const step = 0.032 + rand() * 0.044;
+        const next = [
+          cur[0] + Math.cos(dirAngle) * step,
+          cur[1] + Math.sin(dirAngle) * step,
+          cur[2] + (rand() - 0.5) * 0.055
+        ];
+        const nr = Math.hypot(next[0], next[1], next[2]);
+        if (nr < 0.14 || nr > 0.96) break;
+        pushLine(cur, next, (1 - j / segs) * (0.56 + rand() * 0.28), 1.0);
+        if (rand() > 0.45) pushPt(next, 0.48 + rand() * 0.42, 0.9 + rand() * 0.85, 1.0);
+        cur = next;
+      }
+    }
   }
 
-  // 5. Restrained fractured connectors, kept out of the hollow core.
-  for (let w = 0; w < 24; w++) {
+  // 3. Dense fractured inner circuit collar (stepped double-rail ribbons with radial ladder rungs).
+  const innerBands = [
+    [0.31, 0.26, -0.22, 0.12, 0.026],
+    [0.41, -0.40, 0.32, -0.18, 0.032],
+    [0.51, 0.52, 0.24, 0.28, 0.028]
+  ];
+  for (let layer = 0; layer < innerBands.length; layer++) {
+    const [rBand, rx, ry, rz, gap] = innerBands[layer];
+    let prevIn = null, prevOut = null;
+    for (let i = 0; i <= 168; i++) {
+      const a = (i / 168) * Math.PI * 2;
+      const n = noise3(Math.cos(a) * 2.4 + layer, Math.sin(a) * 2.4, layer * 1.9);
+      if (n < -0.14 || rand() < 0.045) { prevIn = null; prevOut = null; continue; }
+      const r = rBand + n * 0.026;
+      const zWob = (rand() - 0.5) * 0.022 + n * 0.018;
+      const pIn = rotVec([Math.cos(a) * (r - gap * 0.5), Math.sin(a) * (r - gap * 0.5), zWob], rx, ry, rz);
+      const pOut = rotVec([Math.cos(a) * (r + gap * 0.5), Math.sin(a) * (r + gap * 0.5), zWob], rx, ry, rz);
+      const e = 0.36 + 0.28 * Math.max(0, n);
+      if (prevIn && rand() > 0.08) pushLine(prevIn, pIn, e, 2.0);
+      if (prevOut && rand() > 0.12) pushLine(prevOut, pOut, e * 0.85, 2.0);
+      if (i % 4 === 0 && rand() > 0.28) pushLine(pIn, pOut, e * 0.78, 2.0);
+      if (i % 10 === 0 && rand() > 0.35) {
+        const spur = rotVec([Math.cos(a) * (r + gap * 1.65), Math.sin(a) * (r + gap * 1.65), zWob], rx, ry, rz);
+        pushLine(pOut, spur, 0.34, 2.0);
+        pushPt(spur, 0.48 + rand() * 0.32, 0.95 + rand() * 0.65, 2.0);
+      }
+      prevIn = pIn; prevOut = pOut;
+    }
+  }
+
+  // 4. Fractured outer Stark-lab stepped-circuit ribbons (open broken arcs + ladder bridges + rim teeth).
+  const shellTilts = [
+    [0.18, -0.14, 0.08, 0.75, 0.044],
+    [-0.22, 0.26, -0.14, 0.85, 0.048],
+    [1.04, 0.34, 0.18, 0.80, 0.038],
+    [0.64, -0.52, 0.34, 0.92, 0.046],
+    [-0.78, -0.38, -0.24, 0.88, 0.036]
+  ];
+  for (let s = 0; s < shellTilts.length; s++) {
+    const [rx, ry, rz, baseR, bandW] = shellTilts[s];
+    let prevA = null, prevB = null;
+    for (let i = 0; i <= 192; i++) {
+      const a = (i / 192) * Math.PI * 2;
+      const n = noise3(Math.cos(a) * 2.9 + s * 1.3, Math.sin(a) * 2.9 + s * 0.7, s * 2.1);
+      if (n < -0.12 || rand() < 0.05) { prevA = null; prevB = null; continue; }
+      const stepShift = Math.floor((n + 1.0) * 3.0) * 0.012;
+      const r = baseR + stepShift + n * 0.024;
+      const zOff = n * 0.030;
+      const pA = rotVec([Math.cos(a) * (r - bandW * 0.5), Math.sin(a) * (r - bandW * 0.5), zOff - 0.012], rx, ry, rz);
+      const pB = rotVec([Math.cos(a) * (r + bandW * 0.5), Math.sin(a) * (r + bandW * 0.5), zOff + 0.012], rx, ry, rz);
+      const e = 0.30 + 0.36 * Math.max(0, n);
+      if (prevA && rand() > 0.10) pushLine(prevA, pA, e, 3.0);
+      if (prevB && rand() > 0.14) pushLine(prevB, pB, e * 0.92, 3.0);
+      if (i % 5 === 0 && rand() > 0.25) pushLine(pA, pB, e * 0.80, 3.0);
+      if (rand() > 0.89) {
+        const toothR = r + bandW * 0.5 + 0.035 + rand() * 0.055;
+        const out = rotVec([Math.cos(a) * toothR, Math.sin(a) * toothR, zOff + (rand() - 0.5) * 0.025], rx, ry, rz);
+        pushLine(pB, out, 0.34 + rand() * 0.28, 3.0);
+        if (rand() > 0.35) pushPt(out, 0.52 + rand() * 0.38, 1.0 + rand() * 0.85, 3.0);
+      }
+      prevA = pA; prevB = pB;
+    }
+  }
+
+  // 5. Chaotic neural lightning filaments bridging inner and outer shells (clear of hollow aperture).
+  for (let w = 0; w < 44; w++) {
     const theta = rand() * Math.PI * 2;
     const phi = Math.acos(rand() * 1.8 - 0.9);
-    let r = 0.48 + rand() * 0.22;
+    let r = 0.24 + rand() * 0.48;
     let p = [r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta)];
-    const segs = 7 + Math.floor(rand() * 6);
+    const segs = 6 + Math.floor(rand() * 7);
     for (let j = 0; j < segs; j++) {
-      const next = [p[0] + (rand() - 0.5) * 0.10, p[1] + (rand() - 0.5) * 0.10, p[2] + (rand() - 0.5) * 0.10];
-      const nr = Math.hypot(...next);
-      if (nr > 0.96 || nr < 0.15) break;
-      pushLine(p, next, (1 - j / segs) * (0.30 + rand() * 0.25), 2.0);
+      const next = [p[0] + (rand() - 0.5) * 0.11, p[1] + (rand() - 0.5) * 0.11, p[2] + (rand() - 0.5) * 0.11];
+      const nr = Math.hypot(next[0], next[1], next[2]);
+      if (nr > 0.98 || nr < 0.14) break;
+      pushLine(p, next, (1 - j / segs) * (0.36 + rand() * 0.32), 2.0);
       p = next;
     }
   }
 
-  // 6. Sparse, pin-sharp nodes: no particles in the central aperture.
-  for (let i = 0; i < 420; i++) {
+  // 6. Dense chaotic micro-particle field (core sparks, mid-web swarm, outer bokeh dust).
+  for (let i = 0; i < 680; i++) {
     const u = rand() * 2 - 1;
     const a = rand() * Math.PI * 2;
-    const rad = i < 220 ? 0.72 + rand() * 0.24 : 0.50 + rand() * 0.20;
+    const band = i < 200 ? 1 : (i < 420 ? 2 : 3);
+    const rad = band === 1 ? 0.20 + rand() * 0.26 : (band === 2 ? 0.46 + rand() * 0.26 : 0.72 + rand() * 0.28);
     const sq = Math.sqrt(Math.max(0, 1 - u * u));
     const p = [Math.cos(a) * sq * rad, u * rad * (0.88 + 0.12 * rand()), Math.sin(a) * sq * rad];
-    if (noise3(p[0] * 2.7, p[1] * 2.7, p[2] * 2.7) < -0.18 && rand() > 0.32) continue;
-    pushPt(p, 0.24 + rand() * 0.36, 1.0 + rand() * 0.65, 3.0);
+    if (band === 3 && noise3(p[0] * 2.7, p[1] * 2.7, p[2] * 2.7) < -0.22 && rand() > 0.35) continue;
+    pushPt(p, 0.28 + rand() * 0.52, 0.85 + rand() * 1.15, band);
   }
 
   // Freeze the existing Stark-lab Ultron architecture as its own immutable buffers.
@@ -424,6 +485,7 @@ body.expanded #replyWrap { display: block; }
     uniform float uSpeed;
     uniform float uDpr;
     uniform float uIsPoints;
+    uniform float uIsVision;
     uniform float uState; // 0=READY, 1=THINKING, 2=SPEAKING, 3=OFFLINE
     uniform vec2 uPointer;
     uniform float uMorph;
@@ -445,6 +507,20 @@ body.expanded #replyWrap { display: block; }
       float t = uTime * uSpeed;
       float origR = length(aPos);
       float angNorm = fract(atan(aPos.y, aPos.x + 0.0001) / 6.2831853 + 1.0);
+
+      // Ultron-only chaotic micro-particle jitter: tiny sparks behave like live electric chaos.
+      if (uIsPoints > 0.5 && uIsVision < 0.5 && uMorph < 0.001) {
+        float cSeed = sin(dot(aPos, vec3(19.31, 47.17, 83.71))) * 43758.5453;
+        float ch1 = fract(cSeed);
+        float ch2 = fract(cSeed * 1.63 + 0.17);
+        float ch3 = fract(cSeed * 2.41 + 0.53);
+        float amp = (aGroup < 0.5 ? 0.007 : 0.014 + 0.016 * ch1) * (uState > 0.5 && uState < 2.5 ? 1.45 : 1.0);
+        p += vec3(
+          sin(uTime * (2.2 + ch1 * 3.8) + ch2 * 24.0),
+          cos(uTime * (1.9 + ch2 * 3.5) + ch3 * 24.0),
+          sin(uTime * (2.5 + ch3 * 3.2) + ch1 * 24.0)
+        ) * amp;
+      }
 
       // Step 1: Pure straight-vertical 360 spin (zero tilt); front sweeps left-to-right around Y.
       p.xz *= rot(-t * 0.52);
@@ -641,9 +717,9 @@ body.expanded #replyWrap { display: block; }
     varying float vDepth;
 
     void main() {
-      float alpha = clamp(vEnergy * (1.42 + 0.68 * vPulse), 0.0, 1.0);
+      float alpha = clamp(vEnergy * (1.48 + 0.72 * vPulse), 0.0, 1.0);
       alpha *= mix(1.0, 0.68, vBlur * vBlur);
-      alpha *= mix(0.34, 1.0, vDepth);
+      alpha *= mix(0.18, 1.0, vDepth);
 
       vec3 color = mix(uDeep, uMid, clamp(vEnergy * 1.25, 0.0, 1.0));
       color = mix(color, uHot, clamp(vPulse * 0.65 + (vEnergy - 0.58) * 0.75, 0.0, 1.0));
@@ -715,6 +791,7 @@ body.expanded #replyWrap { display: block; }
   const uSpeed = gl.getUniformLocation(program, 'uSpeed');
   const uDpr = gl.getUniformLocation(program, 'uDpr');
   const uIsPoints = gl.getUniformLocation(program, 'uIsPoints');
+  const uIsVision = gl.getUniformLocation(program, 'uIsVision');
   const uState = gl.getUniformLocation(program, 'uState');
   const uDeep = gl.getUniformLocation(program, 'uDeep');
   const uMid = gl.getUniformLocation(program, 'uMid');
@@ -813,6 +890,7 @@ body.expanded #replyWrap { display: block; }
     const activePtBuf = visionVisible ? visionPtBuf : ultronPtBuf;
     const activeLineCount = visionVisible ? visionLineCount : ultronLineCount;
     const activePtCount = visionVisible ? visionPtCount : ultronPtCount;
+    gl.uniform1f(uIsVision, visionVisible ? 1.0 : 0.0);
     gl.uniform1f(uIsPoints, 0.0);
     bindBuffer(activeLineBuf);
     gl.drawArrays(gl.LINES, 0, activeLineCount);
