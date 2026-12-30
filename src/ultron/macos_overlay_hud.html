@@ -473,6 +473,36 @@ body.expanded #replyWrap { display: block; }
     }
   }
 
+  // Optical Rewrite Transition Motes: internal iris ember + asymmetric breach sparks + whisper-fine boundary dust (zero external projectiles).
+  const boltLineVerts = [];
+  const boltPointVerts = [];
+  const pushBoltLine = (a, b, e, grp) => boltLineVerts.push(a[0], a[1], a[2], e, 1.0, grp, b[0], b[1], b[2], e, 1.0, grp);
+  const pushBoltPt = (p, e, sz, grp) => boltPointVerts.push(p[0], p[1], p[2], e, sz, grp);
+  // Group 1.0: Whisper-delicate fractured iris halo + 72 fine core ember sparks (awaken inside Ultron's iris or at Vision's asymmetric breach).
+  let prevHalo = null;
+  for (let i = 0; i <= 84; i++) {
+    const a = (i / 84) * Math.PI * 2;
+    const r = 0.094 + (rand() - 0.5) * 0.006;
+    const p = [Math.cos(a) * r, Math.sin(a) * r, (rand() - 0.5) * 0.012];
+    if (prevHalo && rand() > 0.22) pushBoltLine(prevHalo, p, 0.24, 1.0);
+    prevHalo = p;
+  }
+  for (let i = 0; i < 72; i++) {
+    const u = rand() * 2 - 1;
+    const a = rand() * Math.PI * 2;
+    const sq = Math.sqrt(Math.max(0, 1 - u * u));
+    const r = 0.014 + rand() * 0.078;
+    pushBoltPt([Math.cos(a) * sq * r, u * r, Math.sin(a) * sq * r], 0.46 + rand() * 0.36, 0.65 + rand() * 0.58, 1.0);
+  }
+  // Group 2.0: 220 delicate boundary motes riding the exact optical rewrite wavefront (pure drifting dust, zero solid rings).
+  for (let i = 0; i < 220; i++) {
+    const u = rand() * 2 - 1;
+    const a = rand() * Math.PI * 2;
+    const sq = Math.sqrt(Math.max(0, 1 - u * u));
+    const r = 0.94 + rand() * 0.12;
+    pushBoltPt([Math.cos(a) * sq * r, u * r, Math.sin(a) * sq * r], 0.42 + rand() * 0.38, 0.65 + rand() * 0.72, 2.0);
+  }
+
   // Shaders with true Cinema Depth-of-Field (DoF) Bokeh + Data Pulses
   const vertSrc = `
     precision highp float;
@@ -483,12 +513,14 @@ body.expanded #replyWrap { display: block; }
 
     uniform float uTime;
     uniform float uSpeed;
+    uniform float uSpinAngle;
     uniform float uDpr;
     uniform float uIsPoints;
     uniform float uIsVision;
     uniform float uState; // 0=READY, 1=THINKING, 2=SPEAKING, 3=OFFLINE
     uniform vec2 uPointer;
     uniform float uMorph;
+    uniform float uMorphRole; // 0=idle, 1=purifiedUltron, 2=emergingVision, 3=amberRewriteMotes, 4=breachedVision, 5=reclaimingUltron, 6=crimsonBreachMotes
     uniform float uOpenAmount;
 
     varying float vEnergy;
@@ -496,6 +528,7 @@ body.expanded #replyWrap { display: block; }
     varying float vPulse;
     varying float vMorphAlpha;
     varying float vMorphHot;
+    varying float vRewrite;
     varying float vDepth;
 
     mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
@@ -508,13 +541,117 @@ body.expanded #replyWrap { display: block; }
       float origR = length(aPos);
       float angNorm = fract(atan(aPos.y, aPos.x + 0.0001) / 6.2831853 + 1.0);
 
-      // Ultron-only chaotic micro-particle jitter: tiny sparks behave like live electric chaos.
-      if (uIsPoints > 0.5 && uIsVision < 0.5 && uMorph < 0.001) {
+      // Optical Rewrite + Stillness/Momentum Morphs: Chaos silenced into Order vs. Asymmetric Crimson Breach.
+      float morphAlpha = 1.0;
+      float morphHot = 0.0;
+      float rewrite = 0.0;
+      float ptBoost = 1.0;
+      float chaosCalm = 1.0;
+
+      if (uMorphRole > 0.5 && uMorph > 0.0001 && uMorph < 0.9999) {
+        float m = uMorph;
+        float seedA = sin(dot(aPos, vec3(12.9898, 78.233, 37.719))) * 43758.5453;
+        float h1 = fract(seedA);
+        float h2 = fract(seedA * 1.37 + 0.31);
+        float h3 = fract(seedA * 2.13 + 0.67);
+        vec3 driftDir = normalize(aPos + vec3(h1 - 0.5, h2 - 0.5, h3 - 0.5) * 0.40);
+        vec3 breachOrigin = vec3(0.20, 0.12, 0.15);
+
+        if (uMorphRole < 1.5) {
+          // ROLE 1: Ultron Purified — golden light propagates along Ultron's own conduits, silencing his chaos into stillness before dissolving.
+          float waveR = mix(-0.06, 1.32, easeOutCubic((m - 0.18) / 0.58));
+          rewrite = smoothstep(origR - 0.12, origR + 0.06, waveR) * smoothstep(0.14, 0.22, m);
+          chaosCalm = 1.0 - rewrite;
+          float band = exp(-pow((origR - waveR) / 0.075, 2.0)) * smoothstep(0.16, 0.24, m);
+          float behind = clamp((waveR - origR - 0.12) / 0.30, 0.0, 1.0);
+          if (uIsPoints > 0.5) {
+            p += (driftDir * (0.09 + 0.11 * h1) + vec3(0.0, 0.07 + 0.06 * h2, 0.0)) * (behind * behind);
+            morphAlpha = 1.0 - smoothstep(0.12, 0.96, behind);
+            morphHot = band * 0.55;
+            ptBoost = 1.0 + band * 0.40;
+          } else {
+            p += (driftDir * 0.03 + vec3(0.0, 0.04, 0.0)) * (behind * behind);
+            morphAlpha = 1.0 - smoothstep(0.02, 0.58, behind);
+            morphHot = band * 0.62;
+          }
+        } else if (uMorphRole < 2.5) {
+          // ROLE 2: Emerging Vision — crystallizes calmly outward from the exact golden stillness Ultron leaves behind.
+          float vWave = mix(-0.04, 1.24, easeOutCubic((m - 0.34) / 0.56));
+          float emerge = smoothstep(origR - 0.14, origR + 0.16, vWave);
+          float edgeGlow = exp(-pow((vWave - origR) / 0.095, 2.0)) * smoothstep(0.32, 0.40, m);
+          p *= mix(0.94, 1.0, emerge);
+          morphAlpha = emerge;
+          morphHot = edgeGlow * 0.42;
+          ptBoost = 1.0 + edgeGlow * 0.32;
+        } else if (uMorphRole < 3.5) {
+          // ROLE 3: Quiet Amber Ember inside Ultron's hollow iris -> delicate golden dust riding the rewrite boundary.
+          if (aGroup < 1.5) {
+            p = aPos * mix(0.32, 1.22, easeOutCubic(m / 0.36));
+            float ember = smoothstep(0.0, 0.14, m) * (1.0 - smoothstep(0.24, 0.44, m));
+            morphAlpha = ember * (uIsPoints > 0.5 ? 0.90 : 0.45);
+            morphHot = 0.34 * ember;
+            ptBoost = 1.0 + 0.28 * ember;
+          } else {
+            float waveR = mix(0.07, 1.22, easeOutCubic((m - 0.18) / 0.58));
+            p = aPos * waveR;
+            p += vec3(sin(uTime * 2.4 + h1 * 18.0), cos(uTime * 2.1 + h2 * 18.0), sin(uTime * 2.6 + h3 * 18.0)) * 0.016;
+            float env = smoothstep(0.18, 0.25, m) * (1.0 - smoothstep(0.64, 0.80, m));
+            morphAlpha = env * 0.88;
+            morphHot = 0.28 * env;
+            ptBoost = 1.0 + 0.25 * env;
+          }
+        } else if (uMorphRole < 4.5) {
+          // ROLE 4: Vision Breached — single asymmetric crimson fracture bleeds across Vision's constellation, breaking symmetry.
+          float bDist = length(aPos - breachOrigin);
+          float waveB = mix(-0.08, 1.50, easeOutCubic((m - 0.08) / 0.64));
+          rewrite = smoothstep(bDist - 0.14, bDist + 0.07, waveB) * smoothstep(0.05, 0.14, m);
+          float band = exp(-pow((bDist - waveB) / 0.085, 2.0)) * smoothstep(0.06, 0.14, m);
+          float behind = clamp((waveB - bDist - 0.12) / 0.32, 0.0, 1.0);
+          vec3 tremor = vec3(
+            sin(uTime * 26.0 + h1 * 24.0),
+            cos(uTime * 22.0 + h2 * 24.0),
+            sin(uTime * 24.0 + h3 * 24.0)
+          ) * (0.016 * band + 0.022 * behind);
+          p += tremor + driftDir * (behind * behind * (uIsPoints > 0.5 ? 0.12 : 0.04));
+          morphAlpha = 1.0 - smoothstep(uIsPoints > 0.5 ? 0.14 : 0.02, uIsPoints > 0.5 ? 0.94 : 0.54, behind);
+          morphHot = band * 0.45;
+          ptBoost = 1.0 + band * 0.35;
+        } else if (uMorphRole < 5.5) {
+          // ROLE 5: Reclaiming Ultron (Never Died) — stacked hollow iris snaps open inside the breached core, circuits reclaim outward.
+          float uWave = mix(-0.04, 1.24, easeOutCubic((m - 0.28) / 0.58));
+          float reclaim = smoothstep(origR - 0.12, origR + 0.16, uWave);
+          float edgeGlow = exp(-pow((uWave - origR) / 0.085, 2.0)) * smoothstep(0.26, 0.34, m);
+          p *= mix(0.90, 1.0, reclaim);
+          morphAlpha = reclaim;
+          morphHot = edgeGlow * 0.50;
+          ptBoost = 1.0 + edgeGlow * 0.40;
+        } else {
+          // ROLE 6: Asymmetric Crimson Fracture Sparks -> creeping crimson contagion dust.
+          if (aGroup < 1.5) {
+            p = breachOrigin + aPos * mix(0.22, 1.35, easeOutCubic(m / 0.30));
+            float ignite = smoothstep(0.0, 0.10, m) * (1.0 - smoothstep(0.22, 0.40, m));
+            morphAlpha = ignite * (uIsPoints > 0.5 ? 0.92 : 0.42);
+            morphHot = 0.35 * ignite;
+            ptBoost = 1.0 + 0.30 * ignite;
+          } else {
+            float waveB = mix(0.08, 1.26, easeOutCubic((m - 0.12) / 0.60));
+            p = breachOrigin * (1.0 - min(1.0, waveB * 0.72)) + aPos * waveB;
+            p += vec3(sin(uTime * 3.4 + h1 * 18.0), cos(uTime * 3.0 + h2 * 18.0), sin(uTime * 3.6 + h3 * 18.0)) * 0.020;
+            float env = smoothstep(0.12, 0.20, m) * (1.0 - smoothstep(0.60, 0.78, m));
+            morphAlpha = env * 0.88;
+            morphHot = 0.30 * env;
+            ptBoost = 1.0 + 0.28 * env;
+          }
+        }
+      }
+
+      // Ultron-only chaotic micro-particle jitter (silenced smoothly into stillness as golden light rewrites Ultron).
+      if (uIsPoints > 0.5 && uIsVision < 0.5 && (uMorph < 0.001 || (uMorphRole > 0.5 && uMorphRole < 1.5))) {
         float cSeed = sin(dot(aPos, vec3(19.31, 47.17, 83.71))) * 43758.5453;
         float ch1 = fract(cSeed);
         float ch2 = fract(cSeed * 1.63 + 0.17);
         float ch3 = fract(cSeed * 2.41 + 0.53);
-        float amp = (aGroup < 0.5 ? 0.007 : 0.014 + 0.016 * ch1) * (uState > 0.5 && uState < 2.5 ? 1.45 : 1.0);
+        float amp = (aGroup < 0.5 ? 0.007 : 0.014 + 0.016 * ch1) * (uState > 0.5 && uState < 2.5 ? 1.45 : 1.0) * chaosCalm;
         p += vec3(
           sin(uTime * (2.2 + ch1 * 3.8) + ch2 * 24.0),
           cos(uTime * (1.9 + ch2 * 3.5) + ch3 * 24.0),
@@ -523,103 +660,7 @@ body.expanded #replyWrap { display: block; }
       }
 
       // Step 1: Pure straight-vertical 360 spin (zero tilt); front sweeps left-to-right around Y.
-      p.xz *= rot(-t * 0.52);
-
-      // 5-Act Death -> Singularity -> Rebirth transition (coherent layer staging, zero line spaghetti)
-      float morphAlpha = 1.0;
-      float morphHot = 0.0;
-      float ptBoost = 1.0;
-      if (uMorph > 0.0001 && uMorph < 0.9999) {
-        float m = uMorph;
-        if (uIsPoints > 0.5) {
-          // 420 nodes: detach gently like dying sparks, spiral into newborn core, then radiate back into orbit
-          float seedA = sin(dot(aPos, vec3(12.9898, 78.233, 37.719))) * 43758.5453;
-          float h1 = fract(seedA);
-          float h2 = fract(seedA * 1.37 + 0.31);
-          vec3 driftDir = normalize(aPos + vec3(h1 - 0.5, h2 - 0.5, fract(seedA * 2.13) - 0.5) * 0.45);
-          if (m < 0.50) {
-            float drift = sin(smoothstep(0.0, 0.32, m) * 3.14159265);
-            float pullIn = easeInCubic((m - 0.18) / 0.30);
-            p += driftDir * (drift * 0.12);
-            p.xy *= rot(pullIn * 1.35);
-            p *= mix(1.0, 0.045, pullIn);
-            float fadeOut = 1.0 - smoothstep(0.18, 0.47, m);
-            float seedGlow = smoothstep(0.36, 0.49, m) * 0.18;
-            morphAlpha = max(fadeOut, seedGlow);
-            ptBoost = mix(1.0, 1.35, drift) * mix(1.0, 0.70, pullIn);
-          } else {
-            float emerge = easeOutCubic((m - 0.53 - h1 * 0.08) / 0.34);
-            p.xy *= rot((1.0 - emerge) * -1.45);
-            p *= mix(0.045, 1.0, emerge);
-            float birthFlash = exp(-pow((m - 0.57) * 14.0, 2.0));
-            morphAlpha = smoothstep(0.51, 0.58, m);
-            morphHot = birthFlash * 0.90 + (1.0 - emerge) * 0.35 * smoothstep(0.52, 0.60, m);
-            ptBoost = 1.0 + birthFlash * 0.75;
-          }
-        } else if (aGroup < 0.5) {
-          // Hollow Iris Core: last to die (contracts to dying ember), first to ignite (genesis blaze)
-          if (m < 0.50) {
-            float shrink = easeInCubic((m - 0.24) / 0.23);
-            p *= mix(1.0, 0.22, shrink);
-            p.xy *= rot(-shrink * 0.65);
-            float lastBeat = exp(-pow((m - 0.35) * 24.0, 2.0)) * 0.35;
-            morphAlpha = mix(1.0, 0.06, smoothstep(0.30, 0.48, m)) + lastBeat * (1.0 - smoothstep(0.38, 0.48, m));
-            morphHot = lastBeat * 0.70;
-          } else {
-            float bloom = easeOutCubic((m - 0.51) / 0.18);
-            float overshoot = sin(clamp((m - 0.51) / 0.24, 0.0, 1.0) * 3.14159265) * 0.07;
-            p *= mix(0.22, 1.0, bloom) + overshoot;
-            p.xy *= rot((1.0 - bloom) * 0.75);
-            float ignite = exp(-pow((m - 0.56) * 14.0, 2.0));
-            morphAlpha = smoothstep(0.50, 0.56, m);
-            morphHot = ignite * 0.95;
-          }
-        } else if (aGroup < 1.5) {
-          // 8 Radial Spokes: retract smoothly into the core, then project outward in a crisp sequential fan
-          if (m < 0.50) {
-            float retract = easeInCubic((m - 0.20) / 0.24);
-            p *= mix(1.0, 0.14, retract);
-            float tipFade = 1.0 - smoothstep(0.18, 0.42, m + (origR - 0.15) * 0.18);
-            morphAlpha = tipFade;
-          } else {
-            float stagger = angNorm * 0.05;
-            float grow = easeOutCubic((m - 0.59 - stagger) / 0.20);
-            p *= mix(0.14, 1.0, grow);
-            float leadWave = exp(-pow((origR - mix(0.12, 1.02, grow)) * 9.0, 2.0)) * sin(clamp(grow, 0.0, 1.0) * 3.14159265);
-            morphAlpha = smoothstep(0.58 + stagger, 0.65 + stagger, m);
-            morphHot = leadWave * 0.80;
-          }
-        } else if (aGroup < 2.5) {
-          // 2 Inner Circuit Bands & Connectors: drain inward, then spin up around the reborn spokes
-          if (m < 0.50) {
-            float drain = easeInCubic((m - 0.10) / 0.22);
-            p *= mix(1.0, 0.82, drain);
-            p.xz *= rot(-drain * 0.35);
-            float flicker = 0.82 + 0.18 * sin(m * 85.0 + angNorm * 12.0);
-            morphAlpha = (1.0 - smoothstep(0.10, 0.31, m)) * flicker;
-          } else {
-            float grow = easeOutCubic((m - 0.69) / 0.18);
-            p *= mix(0.84, 1.0, grow);
-            p.xz *= rot((1.0 - grow) * -0.45);
-            morphAlpha = smoothstep(0.69, 0.84, m);
-            morphHot = (1.0 - grow) * 0.45 * smoothstep(0.69, 0.74, m);
-          }
-        } else {
-          // 4 Fractured Outer Shells: first to lose power and dissolve, last to lock back into orbit
-          if (m < 0.50) {
-            float fail = smoothstep(0.0, 0.24, m);
-            p *= mix(1.0, 1.05, fail);
-            float flicker = 0.74 + 0.26 * sin(m * 105.0 + angNorm * 18.0);
-            morphAlpha = (1.0 - smoothstep(0.02, 0.24, m)) * flicker;
-          } else {
-            float sweep = easeOutCubic((m - 0.77 - angNorm * 0.04) / 0.19);
-            p *= mix(0.92, 1.0, sweep);
-            p.xz *= rot((1.0 - sweep) * 0.28);
-            morphAlpha = smoothstep(0.77 + angNorm * 0.04, 0.94 + angNorm * 0.03, m);
-            morphHot = (1.0 - sweep) * 0.35 * smoothstep(0.77, 0.83, m);
-          }
-        }
-      }
+      p.xz *= rot(-uSpinAngle);
       // Single-click molecular parting: loose nodes cascade downward to condense into the Quick Ask bar
       if (uOpenAmount > 0.0001) {
         float oa = uOpenAmount;
@@ -657,6 +698,7 @@ body.expanded #replyWrap { display: block; }
       }
       vMorphAlpha = clamp(morphAlpha, 0.0, 1.0);
       vMorphHot = clamp(morphHot, 0.0, 1.0);
+      vRewrite = clamp(rewrite, 0.0, 1.0);
 
       // Slight organic breathing / speaking pulse
       float r = length(p);
@@ -705,6 +747,9 @@ body.expanded #replyWrap { display: block; }
     uniform vec3 uDeep;
     uniform vec3 uMid;
     uniform vec3 uHot;
+    uniform vec3 uRewriteDeep;
+    uniform vec3 uRewriteMid;
+    uniform vec3 uRewriteHot;
     uniform float uIsPoints;
     uniform float uState;
     uniform float uMorph;
@@ -714,6 +759,7 @@ body.expanded #replyWrap { display: block; }
     varying float vPulse;
     varying float vMorphAlpha;
     varying float vMorphHot;
+    varying float vRewrite;
     varying float vDepth;
 
     void main() {
@@ -721,10 +767,13 @@ body.expanded #replyWrap { display: block; }
       alpha *= mix(1.0, 0.68, vBlur * vBlur);
       alpha *= mix(0.18, 1.0, vDepth);
 
-      vec3 color = mix(uDeep, uMid, clamp(vEnergy * 1.25, 0.0, 1.0));
-      color = mix(color, uHot, clamp(vPulse * 0.65 + (vEnergy - 0.58) * 0.75, 0.0, 1.0));
-      color = mix(color, vec3(1.0, 0.99, 0.95), vMorphHot * 0.85);
-      alpha = clamp(alpha + vMorphHot * 0.35, 0.0, 1.0) * vMorphAlpha;
+      vec3 deepC = mix(uDeep, uRewriteDeep, vRewrite);
+      vec3 midC = mix(uMid, uRewriteMid, vRewrite);
+      vec3 hotC = mix(uHot, uRewriteHot, vRewrite);
+      vec3 color = mix(deepC, midC, clamp(vEnergy * 1.25, 0.0, 1.0));
+      color = mix(color, hotC, clamp(vPulse * 0.65 + (vEnergy - 0.58) * 0.75, 0.0, 1.0));
+      color = mix(color, vec3(1.0, 0.99, 0.94), vMorphHot * 0.72);
+      alpha = clamp(alpha + vMorphHot * 0.28, 0.0, 1.0) * vMorphAlpha;
 
       if (uState > 2.5) {
         color *= 0.40;
@@ -777,10 +826,14 @@ body.expanded #replyWrap { display: block; }
   const ultronPtBuf = uploadBuffer(ultronPointVerts);
   const visionLineBuf = uploadBuffer(visionLineVerts);
   const visionPtBuf = uploadBuffer(visionPointVerts);
+  const boltLineBuf = uploadBuffer(boltLineVerts);
+  const boltPtBuf = uploadBuffer(boltPointVerts);
   const ultronLineCount = ultronLineVerts.length / 6;
   const ultronPtCount = ultronPointVerts.length / 6;
   const visionLineCount = visionLineVerts.length / 6;
   const visionPtCount = visionPointVerts.length / 6;
+  const boltLineCount = boltLineVerts.length / 6;
+  const boltPtCount = boltPointVerts.length / 6;
 
   const locPos = gl.getAttribLocation(program, 'aPos');
   const locEnergy = gl.getAttribLocation(program, 'aEnergy');
@@ -789,6 +842,7 @@ body.expanded #replyWrap { display: block; }
 
   const uTime = gl.getUniformLocation(program, 'uTime');
   const uSpeed = gl.getUniformLocation(program, 'uSpeed');
+  const uSpinAngle = gl.getUniformLocation(program, 'uSpinAngle');
   const uDpr = gl.getUniformLocation(program, 'uDpr');
   const uIsPoints = gl.getUniformLocation(program, 'uIsPoints');
   const uIsVision = gl.getUniformLocation(program, 'uIsVision');
@@ -796,9 +850,15 @@ body.expanded #replyWrap { display: block; }
   const uDeep = gl.getUniformLocation(program, 'uDeep');
   const uMid = gl.getUniformLocation(program, 'uMid');
   const uHot = gl.getUniformLocation(program, 'uHot');
+  const uRewriteDeep = gl.getUniformLocation(program, 'uRewriteDeep');
+  const uRewriteMid = gl.getUniformLocation(program, 'uRewriteMid');
+  const uRewriteHot = gl.getUniformLocation(program, 'uRewriteHot');
   const uPointer = gl.getUniformLocation(program, 'uPointer');
   const uMorph = gl.getUniformLocation(program, 'uMorph');
+  const uMorphRole = gl.getUniformLocation(program, 'uMorphRole');
   const uOpenAmount = gl.getUniformLocation(program, 'uOpenAmount');
+  let lastFrame = performance.now();
+  let spinAngle = 0;
 
   function bindBuffer(buf) {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -834,15 +894,33 @@ body.expanded #replyWrap { display: block; }
     gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     const t = (now - started) / 1000;
+    const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
+    lastFrame = now;
     const speed = state === 'THINKING' ? 1.65 : (state === 'SPEAKING' ? 1.15 : (state === 'OFFLINE' ? 0.45 : 0.72));
     const stateId = state === 'THINKING' ? 1.0 : (state === 'SPEAKING' ? 2.0 : (state === 'OFFLINE' ? 3.0 : 0.0));
     pointerX += (pointerTargetX - pointerX) * 0.12;
     pointerY += (pointerTargetY - pointerY) * 0.12;
     let morphProgress = 0;
+    let spinMult = 1.0;
     if (morph) {
-      morphProgress = Math.min(1, Math.max(0, (now - morph.started) / 2800));
+      morphProgress = Math.min(1, Math.max(0, (now - morph.started) / 2900));
+      if (morph.from === 'crimson' && morph.to !== 'crimson') {
+        // Philosophical stillness: decelerate smoothly to near-halt as golden light rewrites Ultron, then resume poised spin.
+        const hush = Math.sin(Math.min(1, Math.max(0, (morphProgress - 0.03) / 0.72)) * Math.PI);
+        spinMult = 1.0 - 0.90 * hush * hush;
+      } else if (morph.from !== 'crimson' && morph.to === 'crimson') {
+        // Ominous hitch-reversal as the crimson breach opens, then surging momentum as Ultron reclaims the shell.
+        const hitch = Math.sin(Math.min(1, Math.max(0, (morphProgress - 0.02) / 0.34)) * Math.PI);
+        const surge = Math.sin(Math.min(1, Math.max(0, (morphProgress - 0.36) / 0.56)) * Math.PI);
+        spinMult = 1.0 - 1.32 * hitch * hitch + 0.55 * surge;
+      }
+      if (morphProgress >= 0.42) {
+        document.body.classList.toggle('amber', morph.to === 'amber');
+        document.body.classList.toggle('cyan', morph.to === 'cyan');
+      }
       if (morphProgress >= 1) { theme = morph.to; document.body.classList.toggle('amber', theme === 'amber'); document.body.classList.toggle('cyan', theme === 'cyan'); updateLed(); morph = null; morphProgress = 0; }
     }
+    spinAngle += dt * speed * 0.52 * spinMult;
     if (openAnim) {
       const raw = Math.min(1, Math.max(0, (now - openAnim.started) / openAnim.duration));
       const eased = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
@@ -853,51 +931,85 @@ body.expanded #replyWrap { display: block; }
     const palettes = {
       crimson: [[0.82, 0.06, 0.09], [1.00, 0.24, 0.16], [1.00, 0.86, 0.72]],
       amber: [[0.85, 0.34, 0.02], [1.00, 0.70, 0.10], [1.00, 0.96, 0.76]],
-      cyan: [[0.00, 0.34, 0.92], [0.10, 0.88, 1.00], [0.90, 1.00, 1.00]]
+      cyan: [[0.00, 0.34, 0.92], [0.10, 0.88, 1.00], [0.90, 1.00, 1.00]],
+      amberRay: [[0.88, 0.36, 0.02], [1.00, 0.70, 0.12], [1.00, 0.95, 0.72]],
+      crimsonPulse: [[0.88, 0.03, 0.07], [1.00, 0.22, 0.12], [1.00, 0.84, 0.66]]
     };
-    let deep = palettes[theme][0].slice(), mid = palettes[theme][1].slice(), hot = palettes[theme][2].slice();
-    if (morph) {
-      const blend = Math.max(0, Math.min(1, (morphProgress - 0.46) / 0.08));
-      const smoothBlend = blend * blend * (3 - 2 * blend);
-      const from = palettes[morph.from], to = palettes[morph.to];
-      deep = deep.map((v, i) => from[0][i] * (1 - smoothBlend) + to[0][i] * smoothBlend);
-      mid = mid.map((v, i) => from[1][i] * (1 - smoothBlend) + to[1][i] * smoothBlend);
-      hot = hot.map((v, i) => from[2][i] * (1 - smoothBlend) + to[2][i] * smoothBlend);
-      if (morphProgress >= 0.50) {
-        document.body.classList.toggle('amber', morph.to === 'amber');
-        document.body.classList.toggle('cyan', morph.to === 'cyan');
-      }
-    }
-    if (state === 'THINKING' && theme === 'crimson' && !morph) {
-      deep = [0.90, 0.04, 0.06]; mid = [1.00, 0.17, 0.13]; hot = [1.00, 0.86, 0.72];
-    }
 
     gl.useProgram(program);
     gl.uniform1f(uTime, t);
     gl.uniform1f(uSpeed, speed);
+    gl.uniform1f(uSpinAngle, spinAngle);
     gl.uniform1f(uDpr, Math.min(window.devicePixelRatio || 1, 2));
     gl.uniform1f(uState, stateId);
     gl.uniform2f(uPointer, pointerX, pointerY);
     gl.uniform1f(uMorph, morph ? morphProgress : 0);
     gl.uniform1f(uOpenAmount, openAmount);
-    gl.uniform3fv(uDeep, deep);
-    gl.uniform3fv(uMid, mid);
-    gl.uniform3fv(uHot, hot);
 
-    const visibleTheme = morph ? (morphProgress >= 0.50 ? morph.to : morph.from) : theme;
-    const visionVisible = visibleTheme !== 'crimson';
-    const activeLineBuf = visionVisible ? visionLineBuf : ultronLineBuf;
-    const activePtBuf = visionVisible ? visionPtBuf : ultronPtBuf;
-    const activeLineCount = visionVisible ? visionLineCount : ultronLineCount;
-    const activePtCount = visionVisible ? visionPtCount : ultronPtCount;
-    gl.uniform1f(uIsVision, visionVisible ? 1.0 : 0.0);
-    gl.uniform1f(uIsPoints, 0.0);
-    bindBuffer(activeLineBuf);
-    gl.drawArrays(gl.LINES, 0, activeLineCount);
+    const drawEntity = (lineBuf, lineCount, ptBuf, ptCount, pal, isVisionFlag, role, rewritePal) => {
+      const rPal = rewritePal || pal;
+      gl.uniform3fv(uDeep, pal[0]);
+      gl.uniform3fv(uMid, pal[1]);
+      gl.uniform3fv(uHot, pal[2]);
+      gl.uniform3fv(uRewriteDeep, rPal[0]);
+      gl.uniform3fv(uRewriteMid, rPal[1]);
+      gl.uniform3fv(uRewriteHot, rPal[2]);
+      gl.uniform1f(uIsVision, isVisionFlag ? 1.0 : 0.0);
+      gl.uniform1f(uMorphRole, role);
+      gl.uniform1f(uIsPoints, 0.0);
+      bindBuffer(lineBuf);
+      gl.drawArrays(gl.LINES, 0, lineCount);
+      gl.uniform1f(uIsPoints, 1.0);
+      bindBuffer(ptBuf);
+      gl.drawArrays(gl.POINTS, 0, ptCount);
+    };
 
-    gl.uniform1f(uIsPoints, 1.0);
-    bindBuffer(activePtBuf);
-    gl.drawArrays(gl.POINTS, 0, activePtCount);
+    if (!morph) {
+      let pal = palettes[theme];
+      if (state === 'THINKING' && theme === 'crimson') {
+        pal = [[0.90, 0.04, 0.06], [1.00, 0.17, 0.13], [1.00, 0.86, 0.72]];
+      }
+      const visionVisible = theme !== 'crimson';
+      drawEntity(
+        visionVisible ? visionLineBuf : ultronLineBuf,
+        visionVisible ? visionLineCount : ultronLineCount,
+        visionVisible ? visionPtBuf : ultronPtBuf,
+        visionVisible ? visionPtCount : ultronPtCount,
+        pal, visionVisible, 0.0
+      );
+    } else if (morph.from === 'crimson' && morph.to !== 'crimson') {
+      // ULTRON -> VISION: Quiet amber ember awakens inside Ultron's iris -> rewrites Ultron's own conduits to gold in stillness -> Vision crystallizes.
+      const targetPal = palettes[morph.to];
+      if (morphProgress < 0.88) {
+        drawEntity(ultronLineBuf, ultronLineCount, ultronPtBuf, ultronPtCount, palettes.crimson, false, 1.0, targetPal);
+      }
+      if (morphProgress < 0.82) {
+        const motePal = morph.to === 'cyan' ? palettes.cyan : palettes.amberRay;
+        drawEntity(boltLineBuf, boltLineCount, boltPtBuf, boltPtCount, motePal, true, 3.0);
+      }
+      if (morphProgress > 0.30) {
+        drawEntity(visionLineBuf, visionLineCount, visionPtBuf, visionPtCount, targetPal, true, 2.0);
+      }
+    } else if (morph.from !== 'crimson' && morph.to === 'crimson') {
+      // VISION -> ULTRON: Asymmetric crimson fracture bleeds across Vision's own constellation -> Ultron reclaims from within.
+      if (morphProgress < 0.86) {
+        drawEntity(visionLineBuf, visionLineCount, visionPtBuf, visionPtCount, palettes[morph.from], true, 4.0, palettes.crimson);
+      }
+      if (morphProgress < 0.80) {
+        drawEntity(boltLineBuf, boltLineCount, boltPtBuf, boltPtCount, palettes.crimsonPulse, false, 6.0);
+      }
+      if (morphProgress > 0.24) {
+        drawEntity(ultronLineBuf, ultronLineCount, ultronPtBuf, ultronPtCount, palettes.crimson, false, 5.0);
+      }
+    } else {
+      // Vision Amber <-> Vision Cyan calm transition.
+      if (morphProgress < 0.82) {
+        drawEntity(visionLineBuf, visionLineCount, visionPtBuf, visionPtCount, palettes[morph.from], true, 4.0, palettes[morph.to]);
+      }
+      if (morphProgress > 0.30) {
+        drawEntity(visionLineBuf, visionLineCount, visionPtBuf, visionPtCount, palettes[morph.to], true, 2.0);
+      }
+    }
   }
   requestAnimationFrame(render);
 })();
