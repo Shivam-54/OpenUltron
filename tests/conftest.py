@@ -400,12 +400,14 @@ def _testclient_is_local():
 
 @pytest.fixture(autouse=True)
 def _reset_omniroute_cooldown():
-    """Clear ultron_brain's dead-OmniRoute cooldown between tests so an
-    unmocked ConnectError in one test never skips OmniRoute in a later test."""
+    """Clear ultron_brain's cooldowns between tests so an unmocked failure
+    in one test never leaks into a later test."""
     mod = sys.modules.get("ultron.server.ultron_brain")
     if mod is not None:
         mod._OMNIROUTE_DOWN_UNTIL = 0.0
+        mod._SPARE_UNTIL.clear()
     yield
     mod = sys.modules.get("ultron.server.ultron_brain")
     if mod is not None:
         mod._OMNIROUTE_DOWN_UNTIL = 0.0
+        mod._SPARE_UNTIL.clear()

@@ -150,3 +150,101 @@ def test_desktop_tool_round_uses_sequential_execution(monkeypatch):
     list(b.reply_events("test", [{"role": "user", "content": "status details please"}]))
     assert peak == 1
     assert [m["content"] for m in capture[-1] if m.get("role") == "tool"] == ["desktop_elements", "macos_battery"]
+
+
+def test_gemini_default_and_spare_models_use_live_ids():
+    assert b.PROVIDERS["gemini"][2] == "gemini-2.5-flash"
+    assert b.SPARE_MODELS["gemini-2.5-flash"] == "gemini-3.5-flash-lite"
+
+
+def test_persistent_http_client_is_reused_for_chat_and_stream(monkeypatch):
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body["model"])
+        if body.get("stream"):
+            line = "data: " + json.dumps({"model": "gemini-2.5-flash", "choices": [{"delta": {"content": "Hi."}}]})
+            return httpx.Response(200, text=f"{line}\n\ndata: [DONE]\n")
+        return httpx.Response(200, json={"model": "gemini-2.5-flash", "choices": [{"message": {"content": "Hi."}}]})
+
+    shared = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(b, "_HTTP_CLIENT", shared)
+    monkeypatch.setattr(
+        b,
+        "_endpoint",
+        lambda m: ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {"Authorization": "Bearer k"}, "gemini-2.5-flash"),
+    )
+    assert b._http_client() is shared
+    out = b._chat([{"role": "user", "content": "ping"}], tools=False)
+    assert out["content"] == "Hi."
+    streamed = "".join(b._chat_stream([{"role": "user", "content": "ping"}], own_browser=False))
+    assert streamed == "Hi."
+    assert seen == ["gemini-2.5-flash", "gemini-2.5-flash"]
+    shared.close()
+
+
+def test_spare_model_cooldown_skips_dead_primary_until_expiry(monkeypatch):
+    url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    asked = []
+    now = [1000.0]
+
+    def handler(request):
+        body = json.loads(request.content)
+        asked.append(body["model"])
+        if body["model"] == "gemini-2.5-flash" and len(asked) == 1:
+            return httpx.Response(429)
+        line = "data: " + json.dumps({"model": body["model"], "choices": [{"delta": {"content": "Ok."}}]})
+        return httpx.Response(200, text=f"{line}\n\ndata: [DONE]\n")
+
+    shared = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(b, "_HTTP_CLIENT", shared)
+    monkeypatch.setattr(b.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        b,
+        "_endpoint",
+        lambda m: (url, {"Authorization": "Bearer k"}, "gemini-2.5-flash" if m == b.CLOUD_MODEL else m),
+    )
+
+    # First turn: primary 429s -> spare answers -> primary enters 60s cooldown.
+    assert "".join(b._chat_stream([{"role": "user", "content": "one"}], own_browser=False, model=b.CLOUD_MODEL)) == "Ok."
+    assert asked == ["gemini-2.5-flash", "gemini-3.5-flash-lite"]
+
+    # Second turn during cooldown: goes straight to spare.
+    now[0] += 30.0
+    assert "".join(b._chat_stream([{"role": "user", "content": "two"}], own_browser=False, model=b.CLOUD_MODEL)) == "Ok."
+    assert asked == ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]
+
+    # Third turn after cooldown expires: retries primary directly.
+    now[0] += 35.0
+    assert "".join(b._chat_stream([{"role": "user", "content": "three"}], own_browser=False, model=b.CLOUD_MODEL)) == "Ok."
+    assert asked == ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    shared.close()
+
+
+def test_instant_greeting_fast_path_is_strictly_anchored():
+    for greeting, expected in (
+        ("hi", "Hello. How can I help?"),
+        ("Hi!", "Hello. How can I help?"),
+        ("hello", "Hello. How can I help?"),
+        ("hey", "Hello. How can I help?"),
+        ("hey ultron", "Hello. How can I help?"),
+        ("Hello, Ultron!", "Hello. How can I help?"),
+        ("good morning", "Good morning. How can I help?"),
+        ("Good afternoon, Ultron", "Good afternoon. How can I help?"),
+        ("good evening!", "Good evening. How can I help?"),
+    ):
+        assert b._instant("c", greeting) == expected, greeting
+
+    for non_greeting in (
+        "",
+        "ultron",
+        "yes",
+        "send",
+        "cancel",
+        "hi can you speak gujarati?",
+        "hey what is my wifi status?",
+        "hello, open Safari and check my battery",
+        "good morning, what's the weather in Surat?",
+    ):
+        assert b._instant("c", non_greeting) is None, non_greeting

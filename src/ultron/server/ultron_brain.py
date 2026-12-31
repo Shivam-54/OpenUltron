@@ -66,7 +66,7 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
     "gemini": (
         "https://generativelanguage.googleapis.com/v1beta/openai",
         "GEMINI_API_KEY",
-        "gemini-3.8-flash",
+        "gemini-2.5-flash",
     ),
     "claude": ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", "claude-haiku-5-5"),
     "glm": ("https://api.z.ai/api/paas/v4", "ZAI_API_KEY", "glm-5.3-flash"),
@@ -87,7 +87,32 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 
 # Asked with the same key when the default model is busy, over its limit or silent.
 # The Android app does the same (#312).
-SPARE_MODELS = {"gemini-3.8-flash": "gemini-3.5-flash-lite"}
+SPARE_MODELS = {"gemini-2.5-flash": "gemini-3.5-flash-lite"}
+_SPARE_COOLDOWN_S = 60.0
+# (url, primary_model) -> (spare_model, monotonic_deadline)
+_SPARE_UNTIL: dict[tuple[str, str], tuple[str, float]] = {}
+
+
+def _active_spare(url: str, model_id: str) -> str:
+    """Return the spare model while *model_id* is cooling down after a failure."""
+    entry = _SPARE_UNTIL.get((url, model_id))
+    if not entry:
+        return ""
+    other, until = entry
+    if time.monotonic() < until:
+        return other
+    _SPARE_UNTIL.pop((url, model_id), None)
+    return ""
+
+
+def _mark_spare_cooldown(url: str, primary: str, spare_model: str) -> None:
+    _SPARE_UNTIL[(url, primary)] = (spare_model, time.monotonic() + _SPARE_COOLDOWN_S)
+
+
+def _clear_spare_for(url: str, spare_model: str) -> None:
+    for key, (other, _until) in list(_SPARE_UNTIL.items()):
+        if key[0] == url and other == spare_model:
+            _SPARE_UNTIL.pop(key, None)
 
 
 def _spare_model(url: str, model_id: str, exc: Exception) -> str:
@@ -105,6 +130,42 @@ def _spare_model(url: str, model_id: str, exc: Exception) -> str:
             exc, (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)
         )
     return SPARE_MODELS.get(model_id, "") if busy else ""
+
+
+_HTTP_CLIENT_LOCK = threading.Lock()
+_HTTP_CLIENT: httpx.Client | None = None
+_ORIG_HTTPX_POST = httpx.post
+_ORIG_HTTPX_STREAM = httpx.stream
+
+
+def _http_client() -> httpx.Client:
+    """Shared keep-alive HTTP client for cloud brain calls (avoids per-turn TLS handshakes)."""
+    global _HTTP_CLIENT
+    client = _HTTP_CLIENT
+    if client is None or client.is_closed:
+        with _HTTP_CLIENT_LOCK:
+            client = _HTTP_CLIENT
+            if client is None or client.is_closed:
+                client = httpx.Client(
+                    limits=httpx.Limits(
+                        max_keepalive_connections=10,
+                        max_connections=20,
+                    )
+                )
+                _HTTP_CLIENT = client
+    return client
+
+
+def _http_post(url: str, **kwargs: Any) -> httpx.Response:
+    if httpx.post is not _ORIG_HTTPX_POST:
+        return httpx.post(url, **kwargs)
+    return _http_client().post(url, **kwargs)
+
+
+def _http_stream(method: str, url: str, **kwargs: Any):
+    if httpx.stream is not _ORIG_HTTPX_STREAM:
+        return httpx.stream(method, url, **kwargs)
+    return _http_client().stream(method, url, **kwargs)
 
 
 # Direct providers that take reasoning_effort (tested 2026-12-21: without "none",
@@ -1061,11 +1122,20 @@ def _local_stream(messages: list[dict[str, Any]]):
 
 
 def _chat(
-    messages: list[dict[str, Any]], tools: bool, ask: str = CLOUD_MODEL
+    messages: list[dict[str, Any]],
+    tools: bool,
+    ask: str = CLOUD_MODEL,
+    *,
+    spare_for: str = "",
 ) -> dict[str, Any]:
     """One non-streamed completion: cloud combo first, local model as backup."""
     global _OMNIROUTE_DOWN_UNTIL
     url, headers, model = _endpoint(ask)
+    cooled = ""
+    if not spare_for:
+        cooled = _active_spare(url, model)
+        if cooled:
+            model = cooled
     if _skip_dead_omniroute(url, headers):
         _say_route("local", "cloud refused a moment ago; not asking it again yet")
         return _local(messages)
@@ -1081,11 +1151,11 @@ def _chat(
     try:
         t = time.time()
         timeout = httpx.Timeout(60, connect=2.0)
-        r = httpx.post(url, json=body, headers=headers, timeout=timeout)
+        r = _http_post(url, json=body, headers=headers, timeout=timeout)
         if "reasoning_effort" in body and _refuses_reasoning_effort(url, r):
             _mark_reasoning_effort_refused(model)
             del body["reasoning_effort"]
-            r = httpx.post(url, json=body, headers=headers, timeout=timeout)
+            r = _http_post(url, json=body, headers=headers, timeout=timeout)
         r.raise_for_status()
         if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
             _OMNIROUTE_DOWN_UNTIL = 0.0
@@ -1094,9 +1164,13 @@ def _chat(
         message = data["choices"][0]["message"]
         if not (message.get("content") or "").strip() and not message.get("tool_calls"):
             raise EmptyAnswer(model)
+        if spare_for:
+            _mark_spare_cooldown(url, spare_for, model)
         _say_route("cloud")
         return message
     except Exception as exc:
+        if cooled or spare_for:
+            _clear_spare_for(url, model)
         if (
             not headers
             and url == f"{OMNIROUTE}/v1/chat/completions"
@@ -1105,7 +1179,7 @@ def _chat(
             _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
         if other := _spare_model(url, model, exc):
             logger.warning("%s failed (%s); asking %s", model, exc, other)
-            return _chat(messages, tools, other)
+            return _chat(messages, tools, other, spare_for=model)
         _say_route("local", f"cloud failed ({exc}); {LOCAL_MODEL} without tools")
         return _local(messages)
 
@@ -1214,6 +1288,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     waits: tuple[int, ...] = (1, 2),
     local_down: bool = False,
     spare: bool = False,
+    spare_for: str = "",
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first.
@@ -1222,6 +1297,9 @@ def _chat_stream(  # -> Generator[str, None, dict]
     provider's lighter one (SPARE_MODELS)."""
     global _OMNIROUTE_DOWN_UNTIL
     url, headers, model_id = _endpoint(model)
+    if not spare and (cooled := _active_spare(url, model_id)):
+        model_id = cooled
+        spare = True
     if _skip_dead_omniroute(url, headers):
         _say_route("local", "cloud refused a moment ago; not asking it again yet")
         return (yield from _local_stream(messages))
@@ -1246,7 +1324,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     prompt_chars = sum(len(str(m.get("content") or "")) for m in body["messages"])
     tool_count = len(body.get("tools") or ())
     try:
-        with httpx.stream(
+        with _http_stream(
             "POST",
             url,
             json=body,
@@ -1316,13 +1394,24 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     slot["function"]["arguments"] += fn.get("arguments") or ""
         if not content.strip() and not calls:
             raise EmptyAnswer(model_id)  # nothing was sent: another model may answer
+        if spare_for:
+            _mark_spare_cooldown(url, spare_for, model_id)
     except Exception as exc:
         if isinstance(exc, _ReasoningEffortRefused):  # nothing sent yet: once more
             return (
                 yield from _chat_stream(
-                    messages, own_browser, model, effort, waits, local_down, spare=spare
+                    messages,
+                    own_browser,
+                    model,
+                    effort,
+                    waits,
+                    local_down,
+                    spare=spare,
+                    spare_for=spare_for,
                 )
             )
+        if spare:
+            _clear_spare_for(url, model_id)
         elapsed_ms = int((time.time() - t) * 1000)
         err_line = redact(str(exc).splitlines()[0] if str(exc) else "")[:160]
         if content or calls:
@@ -1379,6 +1468,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     waits,
                     local_down,
                     spare=True,
+                    spare_for=model_id,
                 )
             )
         logger.warning(
@@ -2106,7 +2196,17 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
 ]
 
 
+_GREETING_RE = re.compile(
+    r"^\W*(hi|hello|hey|good\s+(morning|afternoon|evening))(?:\s*,?\s*ultron)?\W*$",
+    re.I,
+)
+
+
 def _instant(conv: str, said: str) -> str | None:
+    if greet := _GREETING_RE.fullmatch(said.strip()):
+        if part := greet.group(2):
+            return f"Good {part.lower()}. How can I help?"
+        return "Hello. How can I help?"
     text = _FILLER.sub("", said.strip())
     for index, (pat, act) in enumerate(_INSTANT):
         m = pat.fullmatch(text)
