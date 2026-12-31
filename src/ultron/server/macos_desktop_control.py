@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import io
 import math
+import os
 import re
 import subprocess
 import tempfile
@@ -123,8 +124,36 @@ def _trusted() -> bool:
         return False
 
 
+_TERM_APP_NAMES = {
+    "apple_terminal": "Terminal",
+    "iterm.app": "iTerm2",
+    "vscode": "Visual Studio Code",
+    "warpterminal": "Warp",
+    "wezterm": "WezTerm",
+    "ghostty": "Ghostty",
+}
+
+
+def _host_app_name() -> str:
+    """Best-effort name of the macOS host app that holds TCC permissions."""
+    term = os.environ.get("TERM_PROGRAM", "").strip()
+    if term:
+        mapped = _TERM_APP_NAMES.get(term.casefold())
+        if mapped:
+            return mapped
+        cleaned = term[:-4] if term.casefold().endswith(".app") else term
+        if cleaned:
+            return cleaned
+    return "Terminal (or the app running Ultron)"
+
+
 def _permission_message() -> str:
-    return "macOS Accessibility permission is missing. Enable Ultron in System Settings > Privacy & Security > Accessibility, then retry."
+    host = _host_app_name()
+    return (
+        f"macOS Accessibility permission is missing for {host}. "
+        f"Enable {host} in System Settings > Privacy & Security > Accessibility, "
+        "then restart Ultron and retry."
+    )
 
 
 def _require_accessibility() -> None:
@@ -494,7 +523,12 @@ def _cursor_position() -> tuple[int, int]:
 def _capture() -> Any:
     Q = _quartz()
     if hasattr(Q, "CGPreflightScreenCaptureAccess") and not Q.CGPreflightScreenCaptureAccess():
-        raise ScreenCaptureUnavailable("Screen Recording permission is missing. Enable Ultron in System Settings > Privacy & Security > Screen Recording, then retry.")
+        host = _host_app_name()
+        raise ScreenCaptureUnavailable(
+            f"Screen Recording permission is missing for {host}. "
+            f"Enable {host} in System Settings > Privacy & Security > Screen Recording, "
+            "then restart Ultron and retry."
+        )
     directory = Path(tempfile.mkdtemp(prefix="ultron-pilot-"))
     path = directory / "screen.jpg"
     try:

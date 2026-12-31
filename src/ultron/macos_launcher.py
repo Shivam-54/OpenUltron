@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -118,16 +119,30 @@ def _stop_owned(process: subprocess.Popen[bytes]) -> None:
     """Stop only the process group created for this exact child."""
     try:
         os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
     try:
         process.wait(timeout=6)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
-        process.wait(timeout=2)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=2)
+
+
+def _cleanup_frontend_if_owned() -> None:
+    """Reap any verified Vite child left behind if `ultron gui` exited before cleanup."""
+    try:
+        from ultron.cli import gui_cmd
+
+        state = gui_cmd._read_frontend_state()
+        if state.get("port") != HUD_PORT:
+            return
+        gui_cmd.stop_frontend(state=state)
+    except Exception as exc:
+        print(f"Ultron launcher: frontend cleanup warning: {exc}", file=sys.stderr)
 
 
 def main() -> int:
@@ -143,6 +158,7 @@ def main() -> int:
     os.environ["ULTRON_API_PORT"] = str(API_PORT)
     os.environ["ULTRON_HUD_PORT"] = str(HUD_PORT)
     owned: list[subprocess.Popen[bytes]] = []
+    started_frontend = False
     try:
         api_reachable, api_ok = _api_probe()
         if api_reachable and not api_ok:
@@ -172,6 +188,7 @@ def main() -> int:
                     "--no-browser",
                 ]
             )
+            started_frontend = True
             owned.append(frontend)
             _wait_ready("Ultron HUD", _hud_probe, frontend)
 
@@ -192,6 +209,8 @@ def main() -> int:
     finally:
         for process in reversed(owned):
             _stop_owned(process)
+        if started_frontend:
+            _cleanup_frontend_if_owned()
         release_instance_lock()
 
 

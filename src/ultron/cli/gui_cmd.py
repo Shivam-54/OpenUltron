@@ -563,7 +563,11 @@ def gui(frontend_port: int, api_port: int, no_server: bool, no_browser: bool) ->
     handlers = {}
     atexit.register(shutdown)
     try:
-        for signum in (signal.SIGTERM, getattr(signal, "SIGBREAK", None)):
+        for signum in (
+            signal.SIGTERM,
+            getattr(signal, "SIGHUP", None),
+            getattr(signal, "SIGBREAK", None),
+        ):
             if signum is not None:
                 with contextlib.suppress(OSError, ValueError):
                     previous = signal.getsignal(signum)

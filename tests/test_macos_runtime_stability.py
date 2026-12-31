@@ -341,3 +341,42 @@ def test_darwin_start_allows_explicit_vision_preload(monkeypatch):
     monkeypatch.setattr(assistant_tools.threading, "Thread", FakeThread)
     assistant_tools.start()
     assert assistant_tools._warm_vision in started
+
+
+def test_macos_launcher_cleanup_frontend_reaps_only_hud_port(monkeypatch):
+    from ultron.cli import gui_cmd
+
+    stopped = []
+    monkeypatch.setattr(gui_cmd, "_read_frontend_state", lambda: {"pid": 4242, "port": macos_launcher.HUD_PORT})
+    monkeypatch.setattr(gui_cmd, "stop_frontend", lambda *, state=None: stopped.append(state))
+    macos_launcher._cleanup_frontend_if_owned()
+    assert stopped == [{"pid": 4242, "port": macos_launcher.HUD_PORT}]
+
+    stopped.clear()
+    monkeypatch.setattr(gui_cmd, "_read_frontend_state", lambda: {"pid": 5173, "port": 5173})
+    macos_launcher._cleanup_frontend_if_owned()
+    assert stopped == []
+
+
+def test_macos_launcher_stop_owned_survives_permission_error_and_timeout(monkeypatch):
+    import subprocess
+
+    signals = []
+
+    def fake_killpg(pid, sig):
+        signals.append((pid, sig))
+        if sig == macos_launcher.signal.SIGKILL:
+            raise PermissionError("already gone")
+
+    class StubbornProcess:
+        pid = 9999
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired(cmd=["vite"], timeout=timeout)
+
+    monkeypatch.setattr(macos_launcher.os, "killpg", fake_killpg)
+    macos_launcher._stop_owned(StubbornProcess())
+    assert signals == [
+        (9999, macos_launcher.signal.SIGTERM),
+        (9999, macos_launcher.signal.SIGKILL),
+    ]

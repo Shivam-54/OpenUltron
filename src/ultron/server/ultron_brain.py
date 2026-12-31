@@ -1904,6 +1904,11 @@ def _pilot(on: bool) -> str:
         if sys.platform != "darwin":
             return "Pilot mode needs desktop control, which is off or not on Windows here."
         return "Pilot mode needs desktop control, which is disabled on this system."
+    if on and sys.platform == "darwin":
+        from ultron.server import macos_desktop_control
+
+        if not macos_desktop_control._trusted():
+            return macos_desktop_control._permission_message()
     from ultron.server import pilot_mode
 
     return pilot_mode.set_on(on)

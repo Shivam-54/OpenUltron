@@ -180,3 +180,31 @@ def test_mac_browser_shortcuts_are_platform_aware(monkeypatch):
     assert back_action(back_pattern.search("go back"))[1] == {"keys": "cmd+[", "app": "Safari"}
     forward_pattern, forward_action = next((pattern, action) for pattern, action in ultron_brain._INSTANT if pattern.search("go forward") and action(pattern.search("go forward")))
     assert forward_action(forward_pattern.search("go forward"))[1] == {"keys": "cmd+]", "app": "Safari"}
+
+
+def test_accessibility_message_names_host_app_and_pilot_surfaces_it_immediately(monkeypatch):
+    monkeypatch.setattr(ultron_brain.sys, "platform", "darwin")
+    monkeypatch.delenv("ULTRON_DISABLE_DESKTOP_CONTROL", raising=False)
+    monkeypatch.setenv("TERM_PROGRAM", "Apple_Terminal")
+    msg = mac._permission_message()
+    assert "Terminal" in msg and "Accessibility" in msg and "restart Ultron" in msg
+
+    monkeypatch.setenv("TERM_PROGRAM", "iTerm.app")
+    assert "iTerm2" in mac._permission_message()
+
+    monkeypatch.delenv("TERM_PROGRAM", raising=False)
+    assert "Terminal (or the app running Ultron)" in mac._permission_message()
+
+    monkeypatch.setenv("TERM_PROGRAM", "Apple_Terminal")
+    monkeypatch.setattr(mac, "_trusted", lambda: False)
+    pilot_mode.STATE["on"] = False
+    denied = ultron_brain._pilot(True)
+    assert "Terminal" in denied and "Accessibility permission" in denied
+    assert pilot_mode.STATE["on"] is False
+
+    monkeypatch.setattr(mac, "_trusted", lambda: True)
+    allowed = ultron_brain._pilot(True)
+    assert "Pilot mode on" in allowed
+    assert pilot_mode.STATE["on"] is True
+    assert ultron_brain._pilot(False) == "Pilot mode off."
+    assert pilot_mode.STATE["on"] is False
