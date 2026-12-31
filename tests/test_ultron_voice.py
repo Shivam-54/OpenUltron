@@ -19,7 +19,7 @@ def test_trim_leaves_a_breath_around_the_words():
 def test_only_short_lines_are_kept(monkeypatch):
     made = []
 
-    def synth(text, voice):
+    def synth(text, voice, persona="ultron"):
         made.append(text)
         return np.zeros(4, np.float32), SR
 
@@ -29,3 +29,16 @@ def test_only_short_lines_are_kept(monkeypatch):
         v.synth(text)
     v._short.cache_clear()
     assert made == ["Done.", "long " * 20, "long " * 20]
+
+
+def test_gujarati_detection_and_voice_routing():
+    assert v.is_gujarati("હા, હું ગુજરાતીમાં વાત કરી શકું છું!")
+    assert v.is_gujarati("Wi-Fi ચાલુ છે.")
+    assert not v.is_gujarati("नमस्ते सर")
+    assert not v.is_gujarati("Wi-Fi is on.")
+
+    assert v._select_voice("હા, હું ગુજરાતીમાં વાત કરી શકું છું!", None, v.VOICE) == v.GUJARATI_VOICE
+    assert v._select_voice("नमस्ते सर", None, v.VOICE) == v.HINDI_VOICE
+    assert v._select_voice("Wi-Fi is on.", None, v.VOICE) == v.VOICE
+    assert v._select_voice("Wi-Fi is on.", "en-GB-RyanNeural", v.VOICE) == "en-GB-RyanNeural"
+    assert v._select_voice("Wi-Fi is on.", None, v.VISION_VOICE) == v.VISION_VOICE

@@ -26,10 +26,17 @@ VISION_PITCH = os.environ.get("VISION_PITCH", "+0Hz")
 VISION_RATE = os.environ.get("VISION_RATE", "-2%")
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
 HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", languages.get("hi")["tts_voice"])
+# Gujarati script read by an English or Hindi voice is silent/mangled: it gets a Gujarati voice.
+GUJARATI_VOICE = os.environ.get("ULTRON_GUJARATI_VOICE", "gu-IN-NiranjanNeural")
 # Hindi in Latin letters ("haan sir, koi aur baat") too: the model often writes it that
 # way, and the Hindi voice reads it far better (Whisper check: 0.97 vs 0.78 match).
 # ponytail: a word list, not a language model; grow it from what Ultron actually says.
 _HINGLISH = set(languages.get("hi")["latin_words"])
+
+
+def is_gujarati(text: str) -> bool:
+    """Any Gujarati script character (U+0A80..U+0AFF)."""
+    return bool(re.search(r"[\u0a80-\u0aff]", text))
 
 
 def is_hindi(text: str) -> bool:
@@ -39,6 +46,14 @@ def is_hindi(text: str) -> bool:
     words = re.findall(r"[a-z]+", text.lower())
     hits = sum(w in _HINGLISH for w in words)
     return hits >= 2 and hits >= 0.25 * len(words)
+
+
+def _select_voice(text: str, voice: str | None, default_voice: str) -> str:
+    if is_gujarati(text):
+        return GUJARATI_VOICE
+    if is_hindi(text):
+        return HINDI_VOICE
+    return voice or default_voice
 
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
@@ -124,7 +139,7 @@ def _synth(text: str, voice: str | None, persona: str) -> tuple[np.ndarray, int]
         buf = b""
         async for chunk in edge_tts.Communicate(
             text,
-            HINDI_VOICE if is_hindi(text) else voice or default_voice,
+            _select_voice(text, voice, default_voice),
             rate=chosen_rate,
             pitch=chosen_pitch,
         ).stream():

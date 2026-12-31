@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { isHindi, replyIn, replyLanguage } from './language';
+import { isGujarati, isHindi, replyIn, replyLanguage } from './language';
 
 describe('isHindi (which voice reads it)', () => {
   it.each(['आज मौसम अच्छा है', 'YouTube Music खोल दिया, sir', 'नमस्ते'])('Hindi: %s', (t) => expect(isHindi(t)).toBe(true));
   it.each(['The word is नमस्ते, it means hello to you', 'Good morning, sir', '12:30', ''])('not Hindi: %s', (t) => expect(isHindi(t)).toBe(false));
+});
+
+describe('isGujarati (which voice reads it)', () => {
+  it.each(['હા, હું ગુજરાતીમાં વાત કરી શકું છું!', 'Wi-Fi ચાલુ છે', 'નમસ્તે'])('Gujarati: %s', (t) => expect(isGujarati(t)).toBe(true));
+  it.each(['The word is નમસ્તે, it means hello to you', 'Good morning, sir', 'नमस्ते', ''])('not Gujarati: %s', (t) => expect(isGujarati(t)).toBe(false));
 });
 
 describe('replyIn', () => {

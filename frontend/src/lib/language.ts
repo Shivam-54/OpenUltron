@@ -9,6 +9,13 @@ export function isHindi(text: string): boolean {
   return deva > 0 && deva >= words.length / 3;
 }
 
+/** Is this sentence Gujarati? One Gujarati name in an English sentence doesn't make it Gujarati. */
+export function isGujarati(text: string): boolean {
+  const words = text.match(/[\p{L}\p{M}]+/gu) ?? [];
+  const guj = words.filter((w) => /[\u0a80-\u0aff]/.test(w)).length;
+  return guj > 0 && guj >= words.length / 3;
+}
+
 /** The rule for which language to answer in. brief: for Gemma on the phone, which reads its rules slowly. */
 export function replyLanguage(lang: string, brief = false): string {
   if (lang === 'pt-BR') return 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".';
