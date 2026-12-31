@@ -1,5 +1,12 @@
+import pytest
+
 from tests.clock_fakes import own_clock
 from ultron.server import self_dev
+
+
+@pytest.fixture(autouse=True)
+def _enable_self_dev_for_feature_tests(monkeypatch):
+    monkeypatch.setenv("ULTRON_SELF_DEV", "1")
 
 
 def test_protected_files_are_refused():

@@ -415,9 +415,17 @@ def _warm_vision() -> None:
 
 def start() -> None:
     threading.Thread(target=_scheduler, name="ultron-scheduler", daemon=True).start()
-    threading.Thread(
-        target=_warm_vision, name="ultron-warm-vision", daemon=True
-    ).start()
+    provider = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    preload = os.environ.get("ULTRON_PRELOAD_VISION", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    local_only = provider == "ollama" or os.environ.get(
+        "ULTRON_LOCAL_ONLY", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if sys.platform != "darwin" or preload or local_only:
+        threading.Thread(
+            target=_warm_vision, name="ultron-warm-vision", daemon=True
+        ).start()
 
 
 # -- calendar ---------------------------------------------------------------------
@@ -883,6 +891,19 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             r"\b(screen|display|monitor|window|looking at|on my (pc|laptop|computer)|dekh|see this|what('s| is) this)\b",
         ):
             return "Only look at the screen when the user asks about their screen."
+        if sys.platform == "darwin":
+            if os.environ.get("ULTRON_DISABLE_MACOS_TOOLS", "").strip().lower() in {
+                "1", "true", "yes", "on"
+            }:
+                return {"final": "Screen vision is disabled on this Mac."}
+            from ultron.server import macos_tools
+
+            result = macos_tools.run(
+                "macos_screen_vision",
+                {"question": str(args.get("question", ""))},
+                said,
+            )
+            return {"final": result or "I couldn't make out the screen."}
         # The local model's answer goes straight to the user; the cloud model never sees it.
         return {
             "final": read_screen(

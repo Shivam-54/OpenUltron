@@ -716,7 +716,7 @@ _GUARD_BUGBOUNTY = (
     "asks the user first), bugbounty_findings and bugbounty_report. Only ever test hosts the user put in scope; "
     "the tools refuse anything out of scope, and you never submit a report automatically. "
 )
-_GUARD_OUTRO = (
+_GUARD_SELF_DEV = (
     "You can change your own code: when the user wants something added, changed or fixed in "
     "Ultron itself (a button, the desktop app, the HUD, your voice, your tools, how you behave), "
     "call self_dev action=start with their request; never say you can't change yourself. "
@@ -726,7 +726,9 @@ _GUARD_OUTRO = (
     "never claim you did something no tool did. "
     "self_dev also runs your self test (action=test) and a PC + Ultron health check "
     "(action=syscheck). To restart yourself the user says 'restart yourself'. "
-    "Use them to actually do what the user asks, doing every step the user listed in order "
+)
+_GUARD_OUTRO = (
+    "Use tools to actually do what the user asks, doing every step the user listed in order "
     "(e.g. 'open X and press F12' = browser_open X, then browser_devtools once). "
     "Never claim an app, window or page is or isn't open without checking with a tool first. "
     "To act on a page, browser_read it first. "
@@ -753,8 +755,18 @@ def desktop_control_enabled() -> bool:
     )
 
 
+def _self_dev_enabled() -> bool:
+    return os.environ.get("ULTRON_SELF_DEV", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
 def _bugbounty_enabled() -> bool:
-    return not _env_disabled("ULTRON_DISABLE_BUGBOUNTY")
+    return (
+        os.environ.get("ULTRON_ENABLE_BUGBOUNTY", "").strip().lower()
+        in {"1", "true", "yes", "on"}
+        and not _env_disabled("ULTRON_DISABLE_BUGBOUNTY")
+    )
 
 
 def _guard_prompt() -> str:
@@ -774,6 +786,7 @@ def _guard_prompt() -> str:
         )
         + (_GUARD_CORE_TOOLS_MAC if is_mac_tools else _GUARD_CORE_TOOLS)
         + (_GUARD_BUGBOUNTY if _bugbounty_enabled() else "")
+        + (_GUARD_SELF_DEV if _self_dev_enabled() else "")
         + _GUARD_OUTRO
     )
 
@@ -786,7 +799,6 @@ def _modules() -> tuple[Any, ...]:
         assistant_tools,
         browser_control,
         pc_control,
-        self_dev,
         sentinel_mode,
     )
 
@@ -795,8 +807,11 @@ def _modules() -> tuple[Any, ...]:
         browser_control,
         assistant_tools,
         sentinel_mode,
-        self_dev,
     ]
+    if _self_dev_enabled():
+        from ultron.server import self_dev
+
+        modules.append(self_dev)
     if desktop_control_enabled():
         if sys.platform == "darwin":
             from ultron.server import macos_desktop_control as desktop_control
@@ -1320,7 +1335,10 @@ def _chat_stream(  # -> Generator[str, None, dict]
                 err_line,
             )
             raise
-        if model != CLOUD_MODEL and not spare:
+        fallback_model = (
+            _endpoint(CLOUD_MODEL)[2] if model != CLOUD_MODEL and not spare else ""
+        )
+        if fallback_model and fallback_model != model_id:
             logger.warning(
                 "ultron brain fail model=%s spare=%s ms=%d err=%s: %s -> %s",
                 model_id,
@@ -1734,6 +1752,8 @@ def _recent_steps(window_s: float = 600) -> str:
 
 def _self_awareness() -> str:
     """Ultron's own background work, so it reports facts and never guesses progress."""
+    if not _self_dev_enabled():
+        return ""
     from ultron.server import self_dev
 
     now = self_dev.activity()
@@ -2088,9 +2108,13 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
 
 def _instant(conv: str, said: str) -> str | None:
     text = _FILLER.sub("", said.strip())
-    for pat, act in _INSTANT:
+    for index, (pat, act) in enumerate(_INSTANT):
         m = pat.fullmatch(text)
         if not m:
+            continue
+        # Entries 7 through 15 are self-dev actions; leave them to normal chat
+        # unless the experimental feature was explicitly enabled.
+        if not _self_dev_enabled() and 7 <= index <= 15:
             continue
         out = act(m)
         if out is None:  # the pattern matched but doesn't apply right now
@@ -3422,13 +3446,15 @@ def ultron_health(request: Request) -> dict[str, Any]:
 def ultron_stats(request: Request) -> dict[str, Any]:
     """Live stats plus the self test and system check, for the HUD. Read-only."""
     _check(request)
-    from ultron.server import self_dev
+    selfdev: dict[str, Any] = {"activity": "", "actions": recent_actions(5)}
+    if _self_dev_enabled():
+        from ultron.server import self_dev
 
+        selfdev.update(self_dev.board())
+        selfdev["activity"] = self_dev.activity()
     return {
         **machine_stats(),
-        **self_dev.board(),
-        "activity": self_dev.activity(),
-        "actions": recent_actions(5),  # already redacted when logged
+        **selfdev,
     }
 
 
@@ -3436,6 +3462,8 @@ def ultron_stats(request: Request) -> dict[str, Any]:
 def ultron_selfdev(request: Request) -> dict[str, Any]:
     """The current self-dev job (experimental): request, state, plan, checks."""
     _check(request)
+    if not _self_dev_enabled():
+        return {"state": "disabled", "enabled": False}
     from ultron.server import self_dev
 
     return self_dev.status()

@@ -178,12 +178,13 @@ def test_ultron_bugbounty_route_respects_disable_flag(monkeypatch) -> None:
     assert payload == {"active": None, "disabled": True}
 
 
-def test_ultron_brain_default_wiring_includes_optional_modules(monkeypatch) -> None:
-    """Default configuration retains desktop_control and bugbounty."""
+def test_ultron_brain_default_wiring_keeps_bug_bounty_opt_in(monkeypatch) -> None:
+    """Desktop control remains on by default; bug-bounty requires opt-in."""
     from ultron.server import ultron_brain
 
     monkeypatch.delenv("ULTRON_DISABLE_DESKTOP_CONTROL", raising=False)
     monkeypatch.delenv("ULTRON_DISABLE_BUGBOUNTY", raising=False)
+    monkeypatch.delenv("ULTRON_ENABLE_BUGBOUNTY", raising=False)
     monkeypatch.setattr(sys, "platform", "win32")  # desktop control is Windows-only
 
     fake_desktop = SimpleNamespace(
@@ -195,9 +196,12 @@ def test_ultron_brain_default_wiring_includes_optional_modules(monkeypatch) -> N
 
     module_names = {m.__name__ for m in ultron_brain._modules()}
     assert "ultron.server.desktop_control" in module_names
-    assert "ultron.server.bugbounty" in module_names
+    assert "ultron.server.bugbounty" not in module_names
     assert "desktop_click" in ultron_brain._guard_prompt()
-    assert "bugbounty_scope" in ultron_brain._guard_prompt()
+    assert "bugbounty_scope" not in ultron_brain._guard_prompt()
+
+    monkeypatch.setenv("ULTRON_ENABLE_BUGBOUNTY", "true")
+    assert "ultron.server.bugbounty" in {m.__name__ for m in ultron_brain._modules()}
 
 
 def test_browser_devtools_presses_real_f12_when_desktop_control_on(monkeypatch) -> None:

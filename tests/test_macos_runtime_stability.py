@@ -1,6 +1,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from ultron import macos_launcher, ultron_desktop
 from ultron.server import ultron_brain
 
@@ -219,3 +221,123 @@ def test_install_access_log_filter_updates_existing_console_handler_without_dupl
         logger.handlers[:] = saved_handlers
         logger.propagate = saved_propagate
         logger.setLevel(saved_level)
+
+
+def test_self_dev_is_opt_in_for_tools_prompt_instant_and_awareness(monkeypatch):
+    monkeypatch.delenv("ULTRON_SELF_DEV", raising=False)
+    monkeypatch.setattr(ultron_brain.sys, "platform", "darwin")
+    names = {tool["function"]["name"] for tool in ultron_brain._tools()}
+    assert "self_dev" not in names
+    prompt = ultron_brain._guard_prompt()
+    assert "self_dev action=start" not in prompt
+    assert "self_dev action=note" not in prompt
+    assert ultron_brain._instant("test-self-dev", "I want this feature inside of you: tell me my battery percentage") is None
+    assert ultron_brain._self_awareness() == ""
+
+    monkeypatch.setenv("ULTRON_SELF_DEV", "yes")
+    names = {tool["function"]["name"] for tool in ultron_brain._tools()}
+    assert "self_dev" in names
+    assert "self_dev action=start" in ultron_brain._guard_prompt()
+
+
+def test_self_dev_status_endpoint_is_safe_when_disabled(monkeypatch):
+    monkeypatch.delenv("ULTRON_SELF_DEV", raising=False)
+    request = SimpleNamespace(headers={"host": "127.0.0.1:8010"})
+    assert ultron_brain.ultron_selfdev(request) == {"state": "disabled", "enabled": False}
+
+
+@pytest.mark.parametrize("enabled", ["1", "true", "yes", "on"])
+def test_bug_bounty_requires_explicit_opt_in(monkeypatch, enabled):
+    monkeypatch.delenv("ULTRON_ENABLE_BUGBOUNTY", raising=False)
+    monkeypatch.delenv("ULTRON_DISABLE_BUGBOUNTY", raising=False)
+    assert not ultron_brain._bugbounty_enabled()
+    monkeypatch.setenv("ULTRON_ENABLE_BUGBOUNTY", enabled)
+    assert ultron_brain._bugbounty_enabled()
+    monkeypatch.setenv("ULTRON_DISABLE_BUGBOUNTY", "on")
+    assert not ultron_brain._bugbounty_enabled()
+
+
+def test_chat_stream_does_not_retry_custom_provider_with_empty_model(monkeypatch):
+    import httpx
+    import pytest
+
+    monkeypatch.setattr(ultron_brain, "CLOUD_MODEL", "fallback-name")
+    endpoints = {
+        "custom-model": ("https://custom.example/v1/chat/completions", {"Authorization": "Bearer k"}, "custom-model"),
+        "fallback-name": ("https://custom.example/v1/chat/completions", {"Authorization": "Bearer k"}, ""),
+    }
+    monkeypatch.setattr(ultron_brain, "_endpoint", lambda model: endpoints[model])
+    calls = []
+
+    class FailedStream:
+        def __enter__(self):
+            response = httpx.Response(429, request=httpx.Request("POST", "https://custom.example"))
+            raise httpx.HTTPStatusError("limited", request=response.request, response=response)
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(ultron_brain.httpx, "stream", lambda *a, **k: calls.append((a, k)) or FailedStream())
+    monkeypatch.setattr(ultron_brain, "_local_stream", lambda _m: (_ for _ in ()).throw(ultron_brain._NoBrain("offline")))
+    with pytest.raises(ultron_brain._NoBrain):
+        list(ultron_brain._chat_stream([{"role": "user", "content": "hi"}], model="custom-model", waits=()))
+    assert len(calls) == 1
+    assert calls[0][1]["json"]["model"] == "custom-model"
+
+
+def test_darwin_read_screen_uses_macos_vision_after_safety_gate(monkeypatch):
+    from ultron.server import assistant_tools
+
+    monkeypatch.setattr(assistant_tools.sys, "platform", "darwin")
+    calls = []
+    monkeypatch.setattr(
+        "ultron.server.macos_tools.run",
+        lambda name, args, said: calls.append((name, args, said)) or "A private screen summary.",
+    )
+    monkeypatch.setattr(assistant_tools, "read_screen", lambda *_: (_ for _ in ()).throw(AssertionError("Ollama path called")))
+    denied = assistant_tools.run("read_screen", {"question": "Read it"}, "send it")
+    assert isinstance(denied, str) and "Only look" in denied
+    assert not calls
+    result = assistant_tools.run("read_screen", {"question": "What is this?"}, "what is on my screen")
+    assert result == {"final": "A private screen summary."}
+    assert calls == [("macos_screen_vision", {"question": "What is this?"}, "what is on my screen")]
+
+
+def test_darwin_start_skips_vision_warmup_by_default(monkeypatch):
+    from ultron.server import assistant_tools
+
+    monkeypatch.setattr(assistant_tools.sys, "platform", "darwin")
+    for name in ("ULTRON_PRELOAD_VISION", "ULTRON_LOCAL_ONLY", "ULTRON_PROVIDER"):
+        monkeypatch.delenv(name, raising=False)
+    started = []
+
+    class FakeThread:
+        def __init__(self, *, target, **kwargs):
+            self.target = target
+
+        def start(self):
+            started.append(self.target)
+
+    monkeypatch.setattr(assistant_tools.threading, "Thread", FakeThread)
+    assistant_tools.start()
+    assert assistant_tools._scheduler in started
+    assert assistant_tools._warm_vision not in started
+
+
+def test_darwin_start_allows_explicit_vision_preload(monkeypatch):
+    from ultron.server import assistant_tools
+
+    monkeypatch.setattr(assistant_tools.sys, "platform", "darwin")
+    monkeypatch.setenv("ULTRON_PRELOAD_VISION", "1")
+    started = []
+
+    class FakeThread:
+        def __init__(self, *, target, **kwargs):
+            self.target = target
+
+        def start(self):
+            started.append(self.target)
+
+    monkeypatch.setattr(assistant_tools.threading, "Thread", FakeThread)
+    assistant_tools.start()
+    assert assistant_tools._warm_vision in started
