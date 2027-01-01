@@ -611,6 +611,7 @@ export function UltronPage() {
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const phaseRef = useRef<Phase>('idle');
   useEffect(() => {
     if (onPhone()) return;
@@ -1631,6 +1632,12 @@ export function UltronPage() {
     setToolMenu(false);
     ask(t);
   };
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [draft]);
   const savePhoneLink = (l: PhoneLink) => {
     setPhoneLink(l);
     saveLink(l);
@@ -2344,7 +2351,21 @@ export function UltronPage() {
           </div>
         )}
         <label className="sr-only" htmlFor="jv-input">Message Ultron</label>
-        <input id="jv-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Type a command…" autoComplete="off" />
+        <textarea
+          ref={inputRef}
+          id="jv-input"
+          rows={1}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }
+          }}
+          placeholder="Type a command…"
+          autoComplete="off"
+        />
         <button type="submit" className="jv-icon" aria-label="Send" disabled={!draft.trim()}>
           <Send size={18} />
         </button>
@@ -2934,6 +2955,7 @@ html[data-ultron-native="clear"] .jv-top,html[data-ultron-native="frosted"] .jv-
 .jv-log-body{overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-right:6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .jv-line{flex:none;margin:0;font-size:15px;line-height:1.55}
 .jv-line b{display:block;font:600 11px/1.6 "Cascadia Mono",Consolas,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.jv-user{white-space:pre-wrap}
 .jv-ultron b{color:var(--acc)}
 .jv-system{color:#ffb4a8;font-size:13px}
 .jv-hint{margin:0;color:var(--muted);font-size:14px}
@@ -3070,7 +3092,7 @@ html[data-ultron-native="clear"] .jv-top,html[data-ultron-native="frosted"] .jv-
 .jv-live{min-height:1.6em;max-width:min(560px,80vw);margin:0;text-align:center;font-size:17px;color:var(--text);opacity:.9}
 .jv-dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 10px var(--acc)}
 .jv-listening .jv-dot,.jv-speaking .jv-dot{animation:jv-blink 1.2s ease-in-out infinite}
-.jv-bar{position:relative;display:flex;gap:10px;align-items:center;width:min(760px,calc(100% - 32px));margin:0 auto 22px;padding:8px;border:1px solid var(--line);border-radius:16px;background:var(--panel);backdrop-filter:blur(6px)}
+.jv-bar{position:relative;display:flex;gap:10px;align-items:flex-end;width:min(760px,calc(100% - 32px));margin:0 auto 22px;padding:8px;border:1px solid var(--line);border-radius:16px;background:var(--panel);backdrop-filter:blur(6px)}
 .jv-tools{position:absolute;bottom:calc(100% + 8px);left:0;right:0;max-height:min(420px,50vh);overflow-y:auto;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:#061118;z-index:9;text-align:left}
 .jv-tools h3{margin:10px 0 4px;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--acc)}
 .jv-tools section>div{display:flex;align-items:center;gap:10px}
@@ -3080,9 +3102,9 @@ html[data-ultron-native="clear"] .jv-top,html[data-ultron-native="frosted"] .jv-
 .jv-tools span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;color:var(--muted)}
 .jv-tools .off{opacity:.45}
 .jv-tools input[type=checkbox]{flex:none;width:16px;height:16px}
-.jv-bar input{flex:1;min-width:0;height:44px;padding:0 12px;border:0;background:transparent;color:var(--text);font:16px/1 inherit}
-.jv-bar input::placeholder{color:var(--muted)}
-.jv-bar input:focus-visible{outline:none}
+.jv-bar textarea{flex:1;min-width:0;min-height:44px;max-height:140px;padding:11px 12px;border:0;background:transparent;color:var(--text);font-family:inherit;font-size:16px;line-height:1.4;resize:none;overflow-y:auto}
+.jv-bar textarea::placeholder{color:var(--muted)}
+.jv-bar textarea:focus-visible{outline:none}
 .jv-bar:focus-within{border-color:var(--acc)}
 .jv-mic{display:grid;place-items:center;width:48px;height:48px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer;transition:all .2s}
 .jv-mic.on{background:var(--acc);color:#001018;border-color:var(--acc);box-shadow:0 0 18px color-mix(in srgb,var(--acc) 60%,transparent)}

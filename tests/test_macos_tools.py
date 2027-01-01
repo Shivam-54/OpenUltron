@@ -421,6 +421,42 @@ def test_bluetooth_json_is_compact_and_never_returns_raw_json(monkeypatch):
     assert "aren't supported" in macos_tools.run("macos_bluetooth", {"action": "toggle"}, "")
 
 
+def test_bluetooth_summary_parses_modern_macos_device_connected_and_ignores_disconnected():
+    modern = {
+        "SPBluetoothDataType": [
+            {
+                "controller_properties": {"controller_state": "attrib_on"},
+                "device_connected": [
+                    {"Shivam's AirPods Pro": {"device_minorType": "Headphones"}},
+                    {"Shivam's AirPods Pro": {"device_minorType": "Headphones"}},
+                    {"device_title": "Magic Trackpad", "device_minorType": "Trackpad"},
+                ],
+                "device_not_connected": [
+                    {"Old Speaker": {"device_minorType": "Speaker"}},
+                    {"device_title": "Spare Keyboard", "device_connected": "yes"},
+                ],
+            }
+        ]
+    }
+    result = macos_tools._bluetooth_summary(modern)
+    assert result == "Bluetooth is on. Connected: Shivam's AirPods Pro, Magic Trackpad."
+    assert "Old Speaker" not in result
+    assert "Spare Keyboard" not in result
+
+    legacy = {
+        "SPBluetoothDataType": [
+            {
+                "controller_properties": {"controller_state": "attrib_on"},
+                "devices_list": [
+                    {"device_title": "Headset", "device_connected": "yes"},
+                    {"device_title": "Mouse", "device_connected": "no"},
+                ],
+            }
+        ]
+    }
+    assert macos_tools._bluetooth_summary(legacy) == "Bluetooth is on. Connected: Headset."
+
+
 def test_clipboard_read_is_limited_and_write_uses_stdin(monkeypatch):
     calls = []
     monkeypatch.setattr(macos_tools, "_run", lambda argv, **kwargs: calls.append((argv, kwargs)) or completed("x" * 10_500))

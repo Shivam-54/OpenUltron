@@ -389,6 +389,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installMainMenu()
         installDockIcon()
         restorePreferences()
         loadHistories()
@@ -406,6 +407,36 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         presenceTimer = Timer.scheduledTimer(withTimeInterval: 35, repeats: true) { [weak self] _ in
             self?.postPresence(force: true)
         }
+    }
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Ultron")
+        let quitItem = appMenu.addItem(withTitle: "Quit Ultron", action: #selector(quitOverlay), keyEquivalent: "q")
+        quitItem.target = self
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        let editItems: [(String, Selector, String)] = [
+            ("Undo", Selector(("undo:")), "z"),
+            ("Redo", Selector(("redo:")), "Z"),
+            ("Cut", Selector(("cut:")), "x"),
+            ("Copy", Selector(("copy:")), "c"),
+            ("Paste", Selector(("paste:")), "v"),
+            ("Select All", Selector(("selectAll:")), "a"),
+        ]
+        for (title, action, keyEquivalent) in editItems {
+            let item = editMenu.addItem(withTitle: title, action: action, keyEquivalent: keyEquivalent)
+            item.target = nil
+        }
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func installDockIcon() {
@@ -1355,9 +1386,37 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
     }
 
+    private static let directOpenHudCommands: Set<String> = [
+        "open hud",
+        "show hud",
+        "open ultron",
+        "open ultron hud",
+        "open dashboard",
+        "open ultron dashboard",
+        "show dashboard",
+        "show ultron dashboard",
+    ]
+
+    private func isDirectOpenHudCommand(_ raw: String) -> Bool {
+        var normalized = raw
+            .lowercased()
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        while let last = normalized.last, ".!?".contains(last) {
+            normalized.removeLast()
+        }
+        normalized = normalized.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self.directOpenHudCommands.contains(normalized)
+    }
+
     private func sendAsk(_ rawPrompt: String, spoken: Bool = false) {
         let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
+        if isDirectOpenHudCommand(prompt) {
+            showDashboard()
+            return
+        }
         stopSpeaking()
         cancelReplyStream()
         if audioRecorder != nil { stopMicrophoneRecording(transcribe: false) }

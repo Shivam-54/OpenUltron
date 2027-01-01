@@ -135,6 +135,28 @@ def test_dashboard_close_bridge_and_ultron_route_redirect():
     assert '<Route path="jarvis" element={<ChatPage />} />' in app_tsx
 
 
+def test_overlay_installs_edit_main_menu_and_intercepts_open_hud_in_send_ask():
+    root = Path(__file__).parents[1]
+    swift = (root / "src" / "ultron" / "macos_overlay_ui.swift").read_text(encoding="utf-8")
+    assert "installMainMenu()" in swift
+    assert "NSApp.mainMenu = mainMenu" in swift
+    for selector in ('"undo:"', '"redo:"', '"cut:"', '"copy:"', '"paste:"', '"selectAll:"'):
+        assert selector in swift
+    assert "item.target = nil" in swift
+    assert '"open hud"' in swift
+    assert "if isDirectOpenHudCommand(prompt) {\n            showDashboard()\n            return\n        }" in swift
+
+
+def test_ultron_hud_command_input_uses_autogrow_textarea():
+    import re
+
+    tsx = (Path(__file__).parents[1] / "frontend" / "src" / "pages" / "UltronPage.tsx").read_text(encoding="utf-8")
+    assert re.search(r'<textarea\b[^>]*\bid="jv-input"', tsx)
+    assert "e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing" in tsx
+    assert ".jv-bar textarea{" in tsx
+    assert ".jv-user{white-space:pre-wrap}" in tsx
+
+
 def test_ultron_desktop_load_env_does_not_add_windows_espeak_path(monkeypatch, tmp_path):
     monkeypatch.setattr(ultron_desktop, "IS_WIN", False)
     monkeypatch.setattr(ultron_desktop, "KEYS", tmp_path / "missing.env")

@@ -187,12 +187,27 @@ def _bluetooth_summary(data: dict[str, Any]) -> str:
         if isinstance(value, dict):
             for key, item in value.items():
                 lowered = str(key).lower()
+                if lowered == "device_not_connected":
+                    continue
                 if lowered in {"controller_state", "controller_power", "power_state", "bluetooth_power"}:
                     text = str(item).lower()
                     if any(token in text for token in ("on", "powered", "connected")) and not any(token in text for token in ("off", "disconnected")):
                         state = "on"
                     elif "off" in text or "disabled" in text or text in {"no", "false"}:
                         state = "off"
+                if lowered == "device_connected" and isinstance(item, list):
+                    for device in item:
+                        if not isinstance(device, dict):
+                            continue
+                        explicit = str(device.get("device_title") or device.get("name") or device.get("device_name") or "").strip()
+                        if explicit:
+                            devices.append(explicit)
+                            continue
+                        for dev_name, dev_meta in device.items():
+                            label = str(dev_name).strip()
+                            if label and isinstance(dev_meta, dict):
+                                devices.append(label)
+                    continue
                 if lowered in {"devices_list", "devices"} and isinstance(item, list):
                     for device in item:
                         if not isinstance(device, dict):
