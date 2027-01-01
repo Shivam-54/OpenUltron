@@ -192,12 +192,24 @@ def main() -> int:
             owned.append(frontend)
             _wait_ready("Ultron HUD", _hud_probe, frontend)
 
-        webbrowser.open(HUD_URL)
+        if os.environ.get("ULTRON_OPEN_IN_BROWSER") == "1":
+            webbrowser.open(HUD_URL)
         overlay = _start(
-            [uv, "run", "python", "-m", "ultron.macos_overlay", "--api-port", str(API_PORT), "--frontend-port", str(HUD_PORT)]
+            [
+                uv,
+                "run",
+                "python",
+                "-m",
+                "ultron.macos_overlay",
+                "--api-port",
+                str(API_PORT),
+                "--frontend-port",
+                str(HUD_PORT),
+                "--open-dashboard",
+            ]
         )
         owned.append(overlay)
-        print(f"Ultron is open at {HUD_URL}. Close this launcher or press Ctrl+C to stop services it started.")
+        print("Ultron is open in its native macOS dashboard. Close this launcher or press Ctrl+C to stop services it started.")
         while not STOP.wait(0.5):
             for process in owned:
                 if process.poll() is not None:

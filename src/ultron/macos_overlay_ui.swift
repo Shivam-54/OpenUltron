@@ -101,6 +101,185 @@ final class QuickAskPanel: NSPanel {
     }
 }
 
+private final class WeakDashboardMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var owner: DashboardWindow?
+    init(owner: DashboardWindow) { self.owner = owner }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        owner?.handleDashboardMessage(message)
+    }
+}
+
+final class DashboardWindow: NSWindow, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate {
+    let frontendPort: Int
+    var onClose: (() -> Void)?
+    var onFrameChange: ((NSRect) -> Void)?
+    private(set) var backdropMode: String
+    private var backdrop: NSVisualEffectView!
+    private var hudWebView: WKWebView!
+    private var dashboardRoot: NSView!
+
+    init(frontendPort: Int, frame: NSRect, backdropMode: String) {
+        self.frontendPort = frontendPort
+        self.backdropMode = ["clear", "frosted", "solid"].contains(backdropMode)
+            ? backdropMode
+            : "clear"
+        super.init(
+            contentRect: frame,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        title = "Ultron"
+        titlebarAppearsTransparent = true
+        titleVisibility = .hidden
+        isMovableByWindowBackground = true
+        isReleasedWhenClosed = false
+        appearance = NSAppearance(named: .darkAqua)
+        hasShadow = true
+        minSize = NSSize(width: 760, height: 520)
+        level = .normal
+        delegate = self
+
+        dashboardRoot = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        dashboardRoot.autoresizingMask = [.width, .height]
+        dashboardRoot.wantsLayer = true
+        dashboardRoot.layer?.cornerRadius = 16
+        dashboardRoot.layer?.masksToBounds = true
+        dashboardRoot.layer?.borderWidth = 1
+
+        backdrop = NSVisualEffectView(frame: dashboardRoot.bounds)
+        backdrop.autoresizingMask = [.width, .height]
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        backdrop.material = .underWindowBackground
+        dashboardRoot.addSubview(backdrop)
+
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(WeakDashboardMessageHandler(owner: self), name: "dashboard")
+        hudWebView = WKWebView(frame: dashboardRoot.bounds, configuration: configuration)
+        hudWebView.autoresizingMask = [.width, .height]
+        hudWebView.setValue(false, forKey: "drawsBackground")
+        hudWebView.setValue(NSColor.clear, forKey: "underPageBackgroundColor")
+        hudWebView.uiDelegate = self
+        hudWebView.navigationDelegate = self
+        dashboardRoot.addSubview(hudWebView)
+        contentView = dashboardRoot
+        applyBackdropAppearance()
+        installNativeModeScript()
+        if let url = URL(string: "http://127.0.0.1:\(frontendPort)/ultron") {
+            hudWebView.load(URLRequest(url: url))
+        }
+    }
+
+    func setBackdropMode(_ mode: String) {
+        guard ["clear", "frosted", "solid"].contains(mode), backdropMode != mode else { return }
+        backdropMode = mode
+        applyBackdropAppearance()
+        installNativeModeScript()
+        hudWebView.evaluateJavaScript("document.documentElement.dataset.ultronNative = '\(mode)'")
+    }
+
+    func ensureUltronRoute() {
+        if hudWebView.url?.path != "/ultron",
+           let url = URL(string: "http://127.0.0.1:\(frontendPort)/ultron") {
+            hudWebView.load(URLRequest(url: url))
+        }
+    }
+
+    func handleDashboardMessage(_ message: WKScriptMessage) {
+        guard message.name == "dashboard",
+              let body = message.body as? [String: Any],
+              let action = body["action"] as? String,
+              action == "close" else { return }
+        onClose?()
+    }
+
+    private func applyBackdropAppearance() {
+        let isSolid = backdropMode == "solid"
+        backdrop.isHidden = backdropMode != "frosted"
+        backdrop.material = .hudWindow
+        backdrop.alphaValue = 1.0
+        isOpaque = isSolid
+        backgroundColor = isSolid
+            ? NSColor(calibratedRed: 0.027, green: 0.008, blue: 0.012, alpha: 1)
+            : .clear
+        dashboardRoot.layer?.borderColor = NSColor.white
+            .withAlphaComponent(backdropMode == "clear" ? 0.20 : 0.16).cgColor
+    }
+
+    private func installNativeModeScript() {
+        let controller = hudWebView.configuration.userContentController
+        controller.removeAllUserScripts()
+        let mode = backdropMode
+        controller.addUserScript(WKUserScript(
+            source: "document.documentElement.dataset.ultronNative = '\(mode)';",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+    }
+
+    private func isLocalHUD(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "http",
+              let host = url.host?.lowercased(),
+              host == "127.0.0.1" || host == "localhost" else { return false }
+        return (url.port ?? 80) == frontendPort
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        onClose?()
+        return false
+    }
+
+    func windowDidMove(_ notification: Notification) { onFrameChange?(frame) }
+    func windowDidResize(_ notification: Notification) { onFrameChange?(frame) }
+
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        let host = origin.host.lowercased()
+        let allowed = origin.protocol.lowercased() == "http"
+            && (host == "127.0.0.1" || host == "localhost")
+            && origin.port == frontendPort
+        decisionHandler(allowed ? .grant : .deny)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url,
+           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            NSWorkspace.shared.open(url)
+        }
+        return nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        if isLocalHUD(url) {
+            decisionHandler(.allow)
+        } else if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+        } else {
+            decisionHandler(.cancel)
+        }
+    }
+}
+
 final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, URLSessionDataDelegate, AVAudioPlayerDelegate {
     let apiPort: Int
     let frontendPort: Int
@@ -116,6 +295,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     var orbWebView: WKWebView!
     var drawer: QuickAskPanel!
     var drawerWebView: WKWebView!
+    var dashboardWindow: DashboardWindow!
     var statusItem: NSStatusItem!
     var apiTimer: Timer?
     var presenceTimer: Timer?
@@ -165,6 +345,10 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
     var streamedBytes = Data()
     var streamedText = ""
     var currentPosition = NSPoint(x: 0, y: 0)
+    var dashboardBackdrop = "clear"
+    var dashboardFloating = false
+    var dashboardFrame = NSRect(x: 0, y: 0, width: 1160, height: 760)
+    let openDashboardOnLaunch: Bool
 
     private var personaKey: String { theme == "crimson" ? "ultron" : "vision" }
     private var overlayBusy: Bool {
@@ -196,20 +380,24 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
     }
 
-    init(apiPort: Int, frontendPort: Int, htmlURL: URL) {
+    init(apiPort: Int, frontendPort: Int, htmlURL: URL, openDashboardOnLaunch: Bool) {
         self.apiPort = apiPort
         self.frontendPort = frontendPort
         self.htmlURL = htmlURL
+        self.openDashboardOnLaunch = openDashboardOnLaunch
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installDockIcon()
         restorePreferences()
         loadHistories()
         createOrbWindow()
         createDrawer()
+        createDashboardWindow()
         createStatusItem()
         orbWindow.makeKeyAndOrderFront(nil)
+        if openDashboardOnLaunch { showDashboard() }
         setState("READY")
         pollPresence()
         apiTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
@@ -218,6 +406,34 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         presenceTimer = Timer.scheduledTimer(withTimeInterval: 35, repeats: true) { [weak self] _ in
             self?.postPresence(force: true)
         }
+    }
+
+    private func installDockIcon() {
+        let icon = NSImage(size: NSSize(width: 256, height: 256), flipped: false) { rect in
+            let disk = rect.insetBy(dx: 10, dy: 10)
+            NSColor(calibratedRed: 0.035, green: 0.012, blue: 0.018, alpha: 1).setFill()
+            NSBezierPath(ovalIn: disk).fill()
+
+            let outerGlow = NSBezierPath(ovalIn: disk.insetBy(dx: 25, dy: 25))
+            outerGlow.lineWidth = 24
+            NSColor(calibratedRed: 1, green: 0.08, blue: 0.16, alpha: 0.13).setStroke()
+            outerGlow.stroke()
+
+            let ring = NSBezierPath(ovalIn: disk.insetBy(dx: 42, dy: 42))
+            ring.lineWidth = 13
+            NSColor(calibratedRed: 1, green: 0.12, blue: 0.2, alpha: 0.42).setStroke()
+            ring.stroke()
+            ring.lineWidth = 5
+            NSColor(calibratedRed: 1, green: 0.2, blue: 0.28, alpha: 1).setStroke()
+            ring.stroke()
+
+            let core = NSBezierPath(ovalIn: NSRect(x: rect.midX - 20, y: rect.midY - 20, width: 40, height: 40))
+            NSColor(calibratedRed: 1, green: 0.76, blue: 0.78, alpha: 1).setFill()
+            core.fill()
+            return true
+        }
+        NSApp.applicationIconImage = icon
+        NSApp.dockTile.display()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -294,6 +510,21 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         container.addSubview(drawerWebView)
     }
 
+    private func createDashboardWindow() {
+        dashboardWindow = DashboardWindow(
+            frontendPort: frontendPort,
+            frame: restoredDashboardFrame(),
+            backdropMode: dashboardBackdrop
+        )
+        dashboardWindow.level = dashboardFloating ? .floating : .normal
+        dashboardWindow.onClose = { [weak self] in self?.hideDashboard() }
+        dashboardWindow.onFrameChange = { [weak self] frame in
+            guard let self else { return }
+            self.dashboardFrame = frame
+            self.savePreferences()
+        }
+    }
+
     private func createStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "◉"
@@ -322,11 +553,25 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         cyan.state = theme == "cyan" ? .on : .off
         themeItem.submenu = themeMenu
         menu.addItem(themeItem)
-        menu.addItem(withTitle: "Open Ultron HUD", action: #selector(openHUD), keyEquivalent: "")
+        menu.addItem(withTitle: dashboardWindow?.isVisible == true ? "Hide Ultron Dashboard" : "Show Ultron Dashboard", action: #selector(toggleDashboard), keyEquivalent: "")
+        let backdropItem = NSMenuItem(title: "Backdrop", action: nil, keyEquivalent: "")
+        let backdropMenu = NSMenu(title: "Backdrop")
+        let clear = backdropMenu.addItem(withTitle: "Clear Glass", action: #selector(selectClearBackdrop), keyEquivalent: "")
+        clear.state = dashboardBackdrop == "clear" ? .on : .off
+        let frosted = backdropMenu.addItem(withTitle: "Frosted Glass", action: #selector(selectFrostedBackdrop), keyEquivalent: "")
+        frosted.state = dashboardBackdrop == "frosted" ? .on : .off
+        let solid = backdropMenu.addItem(withTitle: "Solid", action: #selector(selectSolidBackdrop), keyEquivalent: "")
+        solid.state = dashboardBackdrop == "solid" ? .on : .off
+        backdropItem.submenu = backdropMenu
+        menu.addItem(backdropItem)
+        let floatingItem = menu.addItem(withTitle: "Float on Top", action: #selector(toggleDashboardFloating), keyEquivalent: "")
+        floatingItem.state = dashboardFloating ? .on : .off
+        menu.addItem(withTitle: "Open in Browser", action: #selector(openHUD), keyEquivalent: "")
         menu.addItem(withTitle: "Reset Position", action: #selector(resetPosition), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Overlay", action: #selector(quitOverlay), keyEquivalent: "")
         for item in menu.items where item.action != nil { item.target = self }
+        for item in backdropMenu.items { item.target = self }
         for item in themeMenu.items { item.target = self }
         return menu
     }
@@ -338,7 +583,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
 
     @objc private func toggleOrb() {
         orbVisible.toggle()
-        if orbVisible {
+        if orbVisible && dashboardWindow?.isVisible != true {
             orbWindow.orderFrontRegardless()
         } else {
             drawerOpenWork?.cancel()
@@ -360,6 +605,60 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         if let url = URL(string: "http://127.0.0.1:\(frontendPort)/ultron") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    @objc private func toggleDashboard() {
+        dashboardWindow.isVisible ? hideDashboard() : showDashboard()
+    }
+
+    private func showDashboard() {
+        if drawerOpen {
+            drawer.orderOut(nil)
+            drawerOpen = false
+            orbWebView.evaluateJavaScript("window.setDrawerOpen && window.setDrawerOpen(false)")
+        }
+        orbWindow.orderOut(nil)
+        NSApp.setActivationPolicy(.regular)
+        installDockIcon()
+        dashboardWindow.ensureUltronRoute()
+        dashboardWindow.level = dashboardFloating ? .floating : .normal
+        dashboardWindow.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        dashboardWindow.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.dashboardWindow.isVisible else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.dashboardWindow.makeKeyAndOrderFront(nil)
+            NSApp.dockTile.display()
+        }
+        statusItem.menu = makeMenu(contextMenu: false)
+    }
+
+    private func hideDashboard() {
+        guard dashboardWindow?.isVisible == true else { return }
+        dashboardWindow.orderOut(nil)
+        NSApp.setActivationPolicy(.accessory)
+        if orbVisible { orbWindow.orderFrontRegardless() }
+        statusItem.menu = makeMenu(contextMenu: false)
+    }
+
+    private func setDashboardBackdrop(_ mode: String) {
+        guard ["clear", "frosted", "solid"].contains(mode) else { return }
+        dashboardBackdrop = mode
+        dashboardWindow.setBackdropMode(mode)
+        savePreferences()
+        statusItem.menu = makeMenu(contextMenu: false)
+    }
+
+    @objc private func selectClearBackdrop() { setDashboardBackdrop("clear") }
+    @objc private func selectFrostedBackdrop() { setDashboardBackdrop("frosted") }
+    @objc private func selectSolidBackdrop() { setDashboardBackdrop("solid") }
+
+    @objc private func toggleDashboardFloating() {
+        dashboardFloating.toggle()
+        dashboardWindow.level = dashboardFloating ? .floating : .normal
+        savePreferences()
+        statusItem.menu = makeMenu(contextMenu: false)
     }
 
     @objc private func selectCrimson() { setTheme("crimson") }
@@ -900,11 +1199,49 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         if let savedVoice = object["voiceReplies"] as? Bool {
             voiceReplies = savedVoice
         }
+        if let savedBackdrop = object["dashboardBackdrop"] as? String {
+            dashboardBackdrop = ["clear", "frosted", "solid"].contains(savedBackdrop) ? savedBackdrop : "frosted"
+        } else if let savedGlass = object["dashboardGlass"] as? Bool {
+            dashboardBackdrop = savedGlass ? "frosted" : "solid"
+        }
+        if let savedFloating = object["dashboardFloating"] as? Bool {
+            dashboardFloating = savedFloating
+        }
+        if let savedFrame = object["dashboardFrame"] as? [NSNumber], savedFrame.count == 4 {
+            let visible = NSScreen.main?.visibleFrame ?? NSScreen.screens[0].visibleFrame
+            let width = min(max(760, CGFloat(savedFrame[2].doubleValue)), visible.width)
+            let height = min(max(520, CGFloat(savedFrame[3].doubleValue)), visible.height)
+            let x = min(max(CGFloat(savedFrame[0].doubleValue), visible.minX), visible.maxX - width)
+            let y = min(max(CGFloat(savedFrame[1].doubleValue), visible.minY), visible.maxY - height)
+            dashboardFrame = NSRect(x: x, y: y, width: width, height: height)
+        } else {
+            dashboardFrame = defaultDashboardFrame()
+        }
+    }
+
+    private func defaultDashboardFrame() -> NSRect {
+        let visible = NSScreen.main?.visibleFrame ?? NSScreen.screens[0].visibleFrame
+        let width = max(760, min(1160, visible.width - 48))
+        let height = max(520, min(760, visible.height - 48))
+        return NSRect(x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height)
+    }
+
+    private func restoredDashboardFrame() -> NSRect {
+        dashboardFrame == NSRect(x: 0, y: 0, width: 1160, height: 760)
+            ? defaultDashboardFrame()
+            : dashboardFrame
     }
 
     private func savePreferences() {
         try? FileManager.default.createDirectory(at: positionURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let object: [String: Any] = ["position": [currentPosition.x, currentPosition.y], "theme": theme, "voiceReplies": voiceReplies]
+        let object: [String: Any] = [
+            "position": [currentPosition.x, currentPosition.y],
+            "theme": theme,
+            "voiceReplies": voiceReplies,
+            "dashboardFrame": [dashboardFrame.origin.x, dashboardFrame.origin.y, dashboardFrame.width, dashboardFrame.height],
+            "dashboardBackdrop": dashboardBackdrop,
+            "dashboardFloating": dashboardFloating
+        ]
         if let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) {
             try? data.write(to: positionURL, options: .atomic)
         }
@@ -1012,7 +1349,7 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         case "close":
             hideDrawer()
         case "openHud":
-            openHUD()
+            showDashboard()
         default:
             break
         }
@@ -1192,7 +1529,7 @@ struct OverlayMain {
     static func main() {
         let args = CommandLine.arguments
         if args.contains("--help") || args.contains("-h") {
-            print("Usage: ultron-overlay --api-port <port> --frontend-port <port> --html-path <path>")
+            print("Usage: ultron-overlay --api-port <port> --frontend-port <port> --html-path <path> [--open-dashboard]")
             return
         }
         func option(_ name: String, default fallback: String) -> String {
@@ -1202,9 +1539,15 @@ struct OverlayMain {
         let apiPort = Int(option("--api-port", default: "8010")) ?? 8010
         let frontendPort = Int(option("--frontend-port", default: "5180")) ?? 5180
         let htmlURL = URL(fileURLWithPath: option("--html-path", default: "macos_overlay_hud.html"))
+        let openDashboard = args.contains("--open-dashboard")
         let application = NSApplication.shared
-        application.setActivationPolicy(.accessory)
-        let delegate = OverlayController(apiPort: apiPort, frontendPort: frontendPort, htmlURL: htmlURL)
+        application.setActivationPolicy(openDashboard ? .regular : .accessory)
+        let delegate = OverlayController(
+            apiPort: apiPort,
+            frontendPort: frontendPort,
+            htmlURL: htmlURL,
+            openDashboardOnLaunch: openDashboard
+        )
         application.delegate = delegate
         application.run()
     }

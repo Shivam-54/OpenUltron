@@ -1657,6 +1657,18 @@ export function UltronPage() {
     updates.open ? updates.close() : showNews ? closeNews() : support ? closeSupport() : pilotCard ? setPilotCard(null) : scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? goSettings(pageBefore(settingsPage)) : sheet ? setSheet(null) : setVision(false),
   );
 
+  const exitHud = useCallback(() => {
+    shutdown();
+    const dashboardBridge = (window as unknown as {
+      webkit?: { messageHandlers?: { dashboard?: { postMessage: (message: unknown) => void } } };
+    }).webkit?.messageHandlers?.dashboard;
+    if (document.documentElement.dataset.ultronNative && dashboardBridge) {
+      dashboardBridge.postMessage({ action: 'close' });
+      return;
+    }
+    navigate('/');
+  }, [navigate, shutdown]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.closest('input, textarea, select, .jv-tools, .jv-toolbtn');
@@ -1669,15 +1681,12 @@ export function UltronPage() {
           if (draft.startsWith('/')) setDraft('');
         } else if (showSettings) setShowSettings(false);
         else if (actions) setActions(null);
-        else {
-          shutdown();
-          navigate('/');
-        }
+        else exitHud();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, draft, navigate, onCore, showSettings, shutdown, toolsOpen]);
+  }, [actions, draft, exitHud, onCore, showSettings, toolsOpen]);
 
   useEffect(() => () => shutdown(), [shutdown]);
   // The setup's sentences start with "Ultron": don't answer them.
@@ -2058,10 +2067,7 @@ export function UltronPage() {
           <Tip text="Exit voice mode (Esc)" side="left">
             <button
               className="jv-icon"
-              onClick={() => {
-                shutdown();
-                navigate('/');
-              }}
+              onClick={exitHud}
               aria-label="Exit voice mode (Esc)"
             >
               <X size={18} />
@@ -2877,6 +2883,17 @@ const CSS = `
 @keyframes jv-splash{0%,75%{opacity:1}100%{opacity:0;visibility:hidden}}
 @media (prefers-reduced-motion:reduce){.jv-splash{display:none}}
 .jv-top{position:relative;display:flex;justify-content:space-between;align-items:center;padding:18px 24px}
+html[data-ultron-native="clear"],html[data-ultron-native="clear"] body,html[data-ultron-native="clear"] #root,
+html[data-ultron-native="frosted"],html[data-ultron-native="frosted"] body,html[data-ultron-native="frosted"] #root{background:transparent!important;background-color:transparent!important}
+html[data-ultron-native="clear"] .jv{background:radial-gradient(circle at 50% 46%,color-mix(in srgb,var(--acc) 10%,transparent) 0%,rgba(4,2,4,.10) 48%,rgba(0,0,0,.04) 100%)}
+html[data-ultron-native="clear"] .jv-grid{opacity:.28}
+html[data-ultron-native="clear"] .jv-panel,html[data-ultron-native="clear"] .jv-bar{--panel:rgba(10,4,6,.64);border-color:color-mix(in srgb,#fff 34%,var(--line))}
+html[data-ultron-native="clear"] .jv-splash{background:rgba(6,2,4,.45)}
+html[data-ultron-native="frosted"] .jv{background:radial-gradient(ellipse at 50% 45%,rgba(8,3,5,.20) 0%,rgba(8,3,5,.24) 55%,rgba(4,2,4,.30) 100%)}
+html[data-ultron-native="frosted"] .jv-panel,html[data-ultron-native="frosted"] .jv-bar{--panel:rgba(10,4,6,.56);border-color:color-mix(in srgb,#fff 22%,var(--line))}
+html[data-ultron-native="frosted"] .jv-splash{background:rgba(8,3,5,.35)}
+html[data-ultron-native="solid"] .jv{background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--acc) 14%,#160405) 0%,var(--bg) 55%,#000 100%)}
+html[data-ultron-native="clear"] .jv-top,html[data-ultron-native="frosted"] .jv-top,html[data-ultron-native="solid"] .jv-top{padding:42px 24px 14px 24px}
 .jv-brand{font:600 20px/1 "Cascadia Mono",Consolas,ui-monospace,monospace;letter-spacing:.42em;color:var(--acc);text-shadow:0 0 14px color-mix(in srgb,var(--acc) 60%,transparent)}
 .jv-sub{margin-top:6px;font:12px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
 .jv-top-right{display:flex;align-items:center;gap:10px}

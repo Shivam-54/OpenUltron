@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ultron import macos_launcher, ultron_desktop
+from ultron import macos_launcher, macos_overlay, ultron_desktop
 from ultron.server import ultron_brain
 
 
@@ -29,6 +29,110 @@ def test_macos_launcher_flock_releases_cleanly(tmp_path):
     macos_launcher.release_instance_lock()
     assert macos_launcher.acquire_instance_lock(lock_path)
     macos_launcher.release_instance_lock()
+
+
+@pytest.mark.parametrize("open_browser", [False, True])
+def test_macos_launcher_uses_native_dashboard_and_browser_is_opt_in(monkeypatch, open_browser):
+    monkeypatch.setattr(macos_launcher.sys, "platform", "darwin")
+    monkeypatch.setattr(macos_launcher, "acquire_instance_lock", lambda: True)
+    monkeypatch.setattr(macos_launcher, "release_instance_lock", lambda: None)
+    monkeypatch.setattr(macos_launcher.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(macos_launcher, "_api_probe", lambda: (True, True))
+    monkeypatch.setattr(macos_launcher, "_hud_probe", lambda: (True, True))
+    monkeypatch.setattr(macos_launcher.STOP, "wait", lambda _timeout: True)
+    monkeypatch.setattr(macos_launcher, "_stop_owned", lambda _process: None)
+    opened = []
+    monkeypatch.setattr(macos_launcher.webbrowser, "open", lambda url: opened.append(url))
+    commands = []
+
+    class Child:
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(macos_launcher, "_start", lambda command: commands.append(command) or Child())
+    if open_browser:
+        monkeypatch.setenv("ULTRON_OPEN_IN_BROWSER", "1")
+    else:
+        monkeypatch.delenv("ULTRON_OPEN_IN_BROWSER", raising=False)
+    try:
+        assert macos_launcher.main() == 0
+    finally:
+        macos_launcher.STOP.clear()
+    assert len(commands) == 1
+    assert "--open-dashboard" in commands[0]
+    assert opened == ([macos_launcher.HUD_URL] if open_browser else [])
+
+
+def test_macos_overlay_forwards_open_dashboard_flag(monkeypatch, tmp_path):
+    source = tmp_path / "macos_overlay_ui.swift"
+    html = tmp_path / "macos_overlay_hud.html"
+    app_bundle = tmp_path / "Ultron.app"
+    binary = app_bundle / "Contents" / "MacOS" / "ultron-overlay"
+    source.write_text("// swift source")
+    html.write_text("<html></html>")
+    monkeypatch.setattr(macos_overlay.sys, "platform", "darwin")
+    monkeypatch.setattr(macos_overlay, "SOURCE", source)
+    monkeypatch.setattr(macos_overlay, "HTML", html)
+    monkeypatch.setattr(macos_overlay, "APP_BUNDLE", app_bundle)
+    monkeypatch.setattr(macos_overlay, "BINARY", binary)
+    compiled = []
+
+    def compile_stub(command, check):
+        compiled.append(command)
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(b"compiled fake")
+
+    monkeypatch.setattr(macos_overlay.subprocess, "run", compile_stub)
+    captured = []
+    monkeypatch.setattr(macos_overlay.os, "execv", lambda path, argv: captured.append((path, argv)))
+    assert macos_overlay.main(["--open-dashboard"]) == 0
+    assert compiled and compiled[0][-3:] == [str(source), "-o", str(binary)]
+    assert "--open-dashboard" in captured[0][1]
+    with (app_bundle / "Contents" / "Info.plist").open("rb") as info_file:
+        import plistlib
+
+        info = plistlib.load(info_file)
+    assert info["CFBundleName"] == "Ultron"
+    assert info["CFBundleIdentifier"] == "com.openultron.macos.overlay"
+    assert info["CFBundleExecutable"] == "ultron-overlay"
+    assert info["NSHighResolutionCapable"] is True
+    assert info["NSMicrophoneUsageDescription"]
+    assert info["NSCameraUsageDescription"]
+
+
+def test_dashboard_defaults_normal_and_quick_ask_opens_native_dashboard():
+    source = Path(__file__).parents[1] / "src" / "ultron" / "macos_overlay_ui.swift"
+    swift = source.read_text(encoding="utf-8")
+    assert "var dashboardFloating = false" in swift
+    assert 'var dashboardBackdrop = "clear"' in swift
+    assert 'if let savedFloating = object["dashboardFloating"] as? Bool' in swift
+    assert '["clear", "frosted", "solid"].contains(savedBackdrop)' in swift
+    assert "application.setActivationPolicy(openDashboard ? .regular : .accessory)" in swift
+    assert 'case "openHud":\n            showDashboard()' in swift
+
+    hud_page = Path(__file__).parents[1] / "frontend" / "src" / "pages" / "UltronPage.tsx"
+    tsx = hud_page.read_text(encoding="utf-8")
+    assert 'html[data-ultron-native="clear"] body' in tsx
+    assert 'html[data-ultron-native="frosted"] body' in tsx
+    assert "background:transparent!important;background-color:transparent!important" in tsx
+
+
+def test_dashboard_close_bridge_and_ultron_route_redirect():
+    root = Path(__file__).parents[1]
+    swift = (root / "src" / "ultron" / "macos_overlay_ui.swift").read_text(encoding="utf-8")
+    assert 'configuration.userContentController.add(WeakDashboardMessageHandler(owner: self), name: "dashboard")' in swift
+    assert 'func ensureUltronRoute()' in swift
+    assert 'hudWebView.url?.path != "/ultron"' in swift
+    assert 'dashboardWindow.ensureUltronRoute()' in swift
+    assert 'dashboardWindow.level = dashboardFloating ? .floating : .normal' in swift
+
+    tsx = (root / "frontend" / "src" / "pages" / "UltronPage.tsx").read_text(encoding="utf-8")
+    assert "document.documentElement.dataset.ultronNative && dashboardBridge" in tsx
+    assert "dashboardBridge.postMessage({ action: 'close' })" in tsx
+
+    app_tsx = (root / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
+    assert '<Route index element={<Navigate to="/ultron" replace />} />' in app_tsx
+    assert '<Route path="jarvis" element={<ChatPage />} />' in app_tsx
 
 
 def test_ultron_desktop_load_env_does_not_add_windows_espeak_path(monkeypatch, tmp_path):
