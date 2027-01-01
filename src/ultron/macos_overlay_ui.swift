@@ -1434,10 +1434,13 @@ final class OverlayController: NSObject, NSApplicationDelegate, WKScriptMessageH
         personaHistory = Array(personaHistory.suffix(12))
         histories[persona] = personaHistory
         saveHistories()
-        var messages: [[String: String]] = [[
-            "role": "system",
-            "content": systemPrompt(for: persona)
-        ]]
+        var messages: [[String: String]] = []
+        if persona == "vision" {
+            messages.append([
+                "role": "system",
+                "content": systemPrompt(for: persona)
+            ])
+        }
         messages.append(contentsOf: personaHistory)
         resizeDrawer(expanded: true)
         evaluate(drawerWebView, "window.beginReply && window.beginReply()")

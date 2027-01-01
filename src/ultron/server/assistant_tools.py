@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -86,8 +87,14 @@ _I = {"type": "integer"}
 TOOLS = [
     _fn(
         "remember",
-        "Save a fact the user explicitly asked you to remember (e.g. 'remember I live in Pune').",
-        {"fact": _S},
+        "Save a fact the user explicitly asked you to remember (e.g. 'remember I live in Pune'). "
+        "Use tier='core' for tiny always-on personal basics, or tier='vault' with an optional topic "
+        "for project/work notes that should only be recalled on demand.",
+        {
+            "fact": _S,
+            "tier": {"type": "string", "enum": ["core", "vault"]},
+            "topic": _S,
+        },
         ["fact"],
     ),
     _fn(
@@ -96,7 +103,17 @@ TOOLS = [
         {"fact": _S},
         ["fact"],
     ),
-    _fn("recall", "List everything the user asked you to remember."),
+    _fn(
+        "recall",
+        "List facts the user asked you to remember. Defaults to tier='core'; pass 'vault' or 'all' when asked.",
+        {"tier": {"type": "string", "enum": ["core", "vault", "all"]}},
+    ),
+    _fn(
+        "recall_vault",
+        "Look up Tier-2 vault notes (work/project details saved with remember tier='vault'). "
+        "Only call when the user explicitly asks about those notes or topics.",
+        {"topic": _S, "query": _S},
+    ),
     _fn(
         "set_reminder",
         "Set a reminder/alarm. Give 'at' as local 'YYYY-MM-DD HH:MM' OR 'in_minutes'.",
@@ -195,14 +212,243 @@ def _untrusted(source: str, data: Any) -> dict[str, Any]:
 # -- memory --------------------------------------------------------------------
 
 
-def memory_facts(limit: int = 40) -> list[str]:
+def memory_facts(
+    limit: int = 20, max_chars: int = 1600, tier: str = "core"
+) -> list[str]:
+    scope = str(tier or "core").strip().lower()
+    if scope not in {"core", "vault", "all"}:
+        scope = "core"
+    cap = max(0, int(limit))
+    if cap == 0 or max_chars <= 0:
+        return []
     with _lock, db() as con:
-        return [
-            r[0]
-            for r in con.execute(
-                "SELECT fact FROM memory ORDER BY id DESC LIMIT ?", (limit,)
+        if scope == "all":
+            rows = con.execute(
+                "SELECT fact FROM memory ORDER BY id DESC LIMIT ?", (cap,)
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT fact FROM memory WHERE tier = ? ORDER BY id DESC LIMIT ?",
+                (scope, cap),
+            ).fetchall()
+    out: list[str] = []
+    used = 0
+    for (fact,) in rows:
+        needed = len(fact) + (2 if out else 0)
+        if used + needed > max_chars:
+            break
+        out.append(fact)
+        used += needed
+    return out
+
+
+def vault_facts(
+    topic: str = "", query: str = "", limit: int = 40
+) -> list[dict[str, Any]]:
+    want_topic = str(topic or "").strip().casefold()
+    want_query = str(query or "").strip().casefold()
+    words = [w for w in want_query.split() if w]
+    cap = max(1, min(int(limit), 300))
+    with _lock, db() as con:
+        rows = con.execute(
+            "SELECT id, fact, topic, ts, updated_at FROM memory WHERE tier = 'vault' ORDER BY id DESC"
+        ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row_id, fact, row_topic, ts, updated_at in rows:
+        topic_text = str(row_topic or "")
+        fact_text = str(fact or "")
+        if want_topic and want_topic not in topic_text.casefold():
+            continue
+        if want_query:
+            hay = f"{topic_text} {fact_text}".casefold()
+            if want_query not in hay and not all(w in hay for w in words):
+                continue
+        out.append(
+            {
+                "id": row_id,
+                "fact": fact_text,
+                "topic": topic_text,
+                "ts": ts,
+                "updated_at": updated_at,
+            }
+        )
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _memory_row_dict(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "id": row[0],
+        "fact": str(row[1] or ""),
+        "tier": str(row[2] or "core"),
+        "topic": str(row[3] or ""),
+        "ts": row[4],
+        "updated_at": row[5],
+    }
+
+
+def list_memories(
+    tier: str = "all", topic: str = "", limit: int = 200
+) -> list[dict[str, Any]]:
+    scope = str(tier or "all").strip().lower()
+    if scope not in {"core", "vault", "all"}:
+        scope = "all"
+    want_topic = str(topic or "").strip().casefold()
+    cap = max(1, min(int(limit), 500))
+    with _lock, db() as con:
+        if scope == "all":
+            rows = con.execute(
+                "SELECT id, fact, tier, topic, ts, updated_at FROM memory "
+                "ORDER BY COALESCE(updated_at, ts) DESC, id DESC"
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT id, fact, tier, topic, ts, updated_at FROM memory "
+                "WHERE tier = ? ORDER BY COALESCE(updated_at, ts) DESC, id DESC",
+                (scope,),
+            ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        item = _memory_row_dict(row)
+        if want_topic and want_topic not in item["topic"].casefold():
+            continue
+        out.append(item)
+        if len(out) >= cap:
+            break
+    return out
+
+
+def memory_summary(max_core_chars: int = 1600) -> dict[str, int]:
+    with _lock, db() as con:
+        counts = dict(
+            con.execute("SELECT tier, COUNT(*) FROM memory GROUP BY tier").fetchall()
+        )
+    injected = "; ".join(memory_facts(max_chars=max_core_chars))
+    return {
+        "core_count": int(counts.get("core", 0)),
+        "core_chars": len(injected),
+        "max_core_chars": int(max_core_chars),
+        "vault_count": int(counts.get("vault", 0)),
+    }
+
+
+def add_memory(
+    fact: str, tier: str = "core", topic: str = ""
+) -> dict[str, Any]:
+    clean_tier = str(tier or "core").strip().lower()
+    if clean_tier not in {"core", "vault"}:
+        raise ValueError("tier must be 'core' or 'vault'.")
+    max_len = 300 if clean_tier == "core" else 1200
+    clean_fact = re.sub(r"\s+", " ", str(fact or "")).strip()[:max_len]
+    if not clean_fact:
+        raise ValueError("Memory text cannot be empty.")
+    if looks_secret(clean_fact):
+        raise ValueError(
+            "I don't store passwords, codes or keys. Keep those in a password manager."
+        )
+    clean_topic = re.sub(r"\s+", " ", str(topic or "")).strip()[:80]
+    now = time.time()
+    cap = 40 if clean_tier == "core" else 300
+    with _lock, db() as con:
+        con.execute(
+            """
+            INSERT INTO memory (fact, ts, tier, topic, updated_at)
+            VALUES (?,?,?,?,?)
+            ON CONFLICT(fact) DO UPDATE SET
+                tier = excluded.tier,
+                topic = excluded.topic,
+                updated_at = excluded.updated_at
+            """,
+            (clean_fact, now, clean_tier, clean_topic, now),
+        )
+        con.execute(
+            """
+            DELETE FROM memory
+            WHERE tier = ? AND id NOT IN (
+                SELECT id FROM memory
+                WHERE tier = ?
+                ORDER BY id DESC
+                LIMIT ?
             )
-        ]
+            """,
+            (clean_tier, clean_tier, cap),
+        )
+        row = con.execute(
+            "SELECT id, fact, tier, topic, ts, updated_at FROM memory WHERE fact = ?",
+            (clean_fact,),
+        ).fetchone()
+    return _memory_row_dict(row)
+
+
+def update_memory(
+    memory_id: int,
+    fact: str | None = None,
+    tier: str | None = None,
+    topic: str | None = None,
+) -> dict[str, Any] | None:
+    with _lock, db() as con:
+        existing = con.execute(
+            "SELECT id, fact, tier, topic, ts, updated_at FROM memory WHERE id = ?",
+            (int(memory_id),),
+        ).fetchone()
+        if existing is None:
+            return None
+        current = _memory_row_dict(existing)
+        if tier is not None:
+            next_tier = str(tier).strip().lower()
+            if next_tier not in {"core", "vault"}:
+                raise ValueError("tier must be 'core' or 'vault'.")
+        else:
+            next_tier = current["tier"]
+        if fact is not None:
+            max_len = 300 if next_tier == "core" else 1200
+            next_fact = re.sub(r"\s+", " ", str(fact)).strip()[:max_len]
+            if not next_fact:
+                raise ValueError("Memory text cannot be empty.")
+            if looks_secret(next_fact):
+                raise ValueError(
+                    "I don't store passwords, codes or keys. Keep those in a password manager."
+                )
+        else:
+            next_fact = current["fact"]
+        next_topic = (
+            re.sub(r"\s+", " ", str(topic)).strip()[:80]
+            if topic is not None
+            else current["topic"]
+        )
+        now = time.time()
+        try:
+            con.execute(
+                "UPDATE memory SET fact = ?, tier = ?, topic = ?, updated_at = ? WHERE id = ?",
+                (next_fact, next_tier, next_topic, now, int(memory_id)),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("A memory with that exact text already exists.") from exc
+        cap = 40 if next_tier == "core" else 300
+        con.execute(
+            """
+            DELETE FROM memory
+            WHERE tier = ? AND id != ? AND id NOT IN (
+                SELECT id FROM memory
+                WHERE tier = ? AND id != ?
+                ORDER BY COALESCE(updated_at, ts) DESC, id DESC
+                LIMIT ?
+            )
+            """,
+            (next_tier, int(memory_id), next_tier, int(memory_id), cap - 1),
+        )
+        row = con.execute(
+            "SELECT id, fact, tier, topic, ts, updated_at FROM memory WHERE id = ?",
+            (int(memory_id),),
+        ).fetchone()
+    return _memory_row_dict(row) if row is not None else None
+
+
+def delete_memory(memory_id: int) -> bool:
+    with _lock, db() as con:
+        cur = con.execute("DELETE FROM memory WHERE id = ?", (int(memory_id),))
+    return cur.rowcount > 0
 
 
 # Thai, Lao, Burmese, Khmer, Japanese and Chinese put no spaces between words.
@@ -749,25 +995,26 @@ def _mac_media(action: str, level: Any = None) -> str:
 
 def run(name: str, args: dict[str, Any], said: str) -> Any:
     if name == "remember":
-        fact = re.sub(r"\s+", " ", str(args.get("fact", ""))).strip()[:300]
         if not _asked(
             said,
             rf"\b({languages.phrases('remember')})\b",
         ):
             return "Only save memories when the user explicitly asks you to remember something."
+        fact = re.sub(r"\s+", " ", str(args.get("fact", ""))).strip()[:300]
         if not fact:
             return "Nothing to remember."
-        if looks_secret(fact):
-            return "I don't store passwords, codes or keys. Keep those in a password manager."
-        with _lock, db() as con:
-            con.execute(
-                "INSERT OR IGNORE INTO memory (fact, ts) VALUES (?,?)",
-                (fact, time.time()),
-            )
-            con.execute(
-                "DELETE FROM memory WHERE id <= (SELECT MAX(id) - 200 FROM memory)"
-            )
-        return f"Remembered: {fact}"
+        tier = str(args.get("tier") or "core").strip().lower()
+        if tier not in {"core", "vault"}:
+            tier = "core"
+        topic = re.sub(r"\s+", " ", str(args.get("topic") or "")).strip()[:80]
+        try:
+            saved = add_memory(fact, tier=tier, topic=topic)
+        except ValueError as exc:
+            return str(exc)
+        if saved["tier"] == "vault":
+            label = f" ({saved['topic']})" if saved["topic"] else ""
+            return f"Remembered in vault{label}: {saved['fact']}"
+        return f"Remembered: {saved['fact']}"
 
     if name == "forget":
         words = str(args.get("fact", "")).strip()
@@ -787,7 +1034,23 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return "Forgot: " + "; ".join(fact for _, fact in gone)  # so a slip is noticed
 
     if name == "recall":
-        return {"remembered": memory_facts(200)}
+        tier = str(args.get("tier") or "core").strip().lower()
+        if tier not in {"core", "vault", "all"}:
+            tier = "core"
+        limit = 40 if tier == "core" else 300
+        return {
+            "tier": tier,
+            "remembered": memory_facts(limit=limit, max_chars=20_000, tier=tier),
+        }
+
+    if name == "recall_vault":
+        return {
+            "tier": "vault",
+            "notes": vault_facts(
+                topic=str(args.get("topic") or ""),
+                query=str(args.get("query") or ""),
+            ),
+        }
 
     if name == "set_reminder":
         text = str(args.get("text", "")).strip()[:200]

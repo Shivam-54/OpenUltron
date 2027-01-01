@@ -41,7 +41,8 @@ from ultron.first_run import (
     ollama_models,
 )
 from ultron.server.cloud_router import _int_env
-from ultron.server.ultron_safety import log_action, recent_actions, redact
+from ultron.server import chat_sessions, persona_profile
+from ultron.server.ultron_safety import log_action, looks_secret, recent_actions, redact
 
 logger = logging.getLogger(__name__)
 
@@ -761,12 +762,12 @@ _GUARD_DESKTOP_MAC = (
     "Never type into password or verification fields. Destructive actions and outbound sends require confirmation. "
 )
 _GUARD_CORE_TOOLS = (
-    "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
+    "You also have memory (remember, recall, recall_vault, forget; only check the vault when the user asks), reminders (set_reminder, list_reminders, cancel_reminder), "
     "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
     "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc and power. "
 )
 _GUARD_CORE_TOOLS_MAC = (
-    "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
+    "You also have memory (remember, recall, recall_vault, forget; only check the vault when the user asks), reminders (set_reminder, list_reminders, cancel_reminder), "
     "Google Calendar (calendar_events, add_calendar_event), morning_brief, private local read_screen, and files "
     "(find_files, open_file, move_file). For Mac volume and media use macos_volume and macos_media; for brightness, "
     "screen lock, clipboard and sleep use macos_brightness, macos_lock_screen, macos_clipboard and macos_sleep. "
@@ -1289,6 +1290,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     local_down: bool = False,
     spare: bool = False,
     spare_for: str = "",
+    temperature: float | None = None,
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first.
@@ -1303,14 +1305,17 @@ def _chat_stream(  # -> Generator[str, None, dict]
     if _skip_dead_omniroute(url, headers):
         _say_route("local", "cloud refused a moment ago; not asking it again yet")
         return (yield from _local_stream(messages))
+    temp_value = (
+        float(temperature)
+        if temperature is not None
+        else float(os.environ.get("ULTRON_BRAIN_TEMP", "0.2"))
+    )
     body = {
         "model": model_id,
         "messages": _signed(url, messages),
         "max_tokens": 2000 if effort else 700,  # thinking counts toward the limit
         "reasoning_effort": effort or os.environ.get("ULTRON_BRAIN_EFFORT", "none"),
-        "temperature": float(
-            os.environ.get("ULTRON_BRAIN_TEMP", "0.2")
-        ),  # steady tool picks
+        "temperature": temp_value,  # steady tool picks by default
         "stream": True,
         "tools": _tools(own_browser),
     }
@@ -1408,6 +1413,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     local_down,
                     spare=spare,
                     spare_for=spare_for,
+                    temperature=temperature,
                 )
             )
         if spare:
@@ -1440,7 +1446,11 @@ def _chat_stream(  # -> Generator[str, None, dict]
             _say_route("cloud", f"{model} failed ({err_line}); asking {CLOUD_MODEL}")
             return (
                 yield from _chat_stream(
-                    _unsigned(messages), own_browser, CLOUD_MODEL, effort
+                    _unsigned(messages),
+                    own_browser,
+                    CLOUD_MODEL,
+                    effort,
+                    temperature=temperature,
                 )
             )
         if (
@@ -1469,6 +1479,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     local_down,
                     spare=True,
                     spare_for=model_id,
+                    temperature=temperature,
                 )
             )
         logger.warning(
@@ -1517,6 +1528,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
                     waits[1:],
                     local_down=True,
                     spare=spare,
+                    temperature=temperature,
                 )
             )
         raise _NoBrain(_why_no_brain(exc, headers, local_exc)) from exc
@@ -2209,9 +2221,10 @@ _GREETING_RE = re.compile(
 
 def _instant(conv: str, said: str) -> str | None:
     if greet := _GREETING_RE.fullmatch(said.strip()):
-        if part := greet.group(2):
-            return f"Good {part.lower()}. How can I help?"
-        return "Hello. How can I help?"
+        if conv.endswith("-vision") or not persona_profile.persona_prompt():
+            if part := greet.group(2):
+                return f"Good {part.lower()}. How can I help?"
+            return "Hello. How can I help?"
     text = _FILLER.sub("", said.strip())
     for index, (pat, act) in enumerate(_INSTANT):
         m = pat.fullmatch(text)
@@ -2555,6 +2568,39 @@ def reply_stream(conv: str, messages: list[dict[str, Any]]):
             yield item
 
 
+_RIVAL_SYSTEM_MARKERS = (
+    "Your name is Ultron:",
+    "You are Ultron,",
+    "I am Ultron, an Artificial Intelligence",
+)
+_NEMOTRON_IDENTITY_PROMPT = "Who are you, and are you Nemotron or made by NVIDIA?"
+
+
+def _sanitize_for_persona(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    clean: list[dict[str, Any]] = []
+    i = 0
+    while i < len(messages):
+        msg = messages[i]
+        role = msg.get("role")
+        content = msg.get("content") if isinstance(msg.get("content"), str) else ""
+        if role == "system" and any(marker in content for marker in _RIVAL_SYSTEM_MARKERS):
+            i += 1
+            continue
+        if (
+            role == "user"
+            and content == _NEMOTRON_IDENTITY_PROMPT
+            and i + 1 < len(messages)
+            and messages[i + 1].get("role") == "assistant"
+            and isinstance(messages[i + 1].get("content"), str)
+            and "I am Ultron," in messages[i + 1]["content"]
+        ):
+            i += 2
+            continue
+        clean.append(msg)
+        i += 1
+    return clean
+
+
 def reply_events(conv: str, messages: list[dict[str, Any]]):
     """Like reply_stream, but also yields small status dicts for the HUD orb.
 
@@ -2619,39 +2665,35 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         if facts
         else ""
     )
-    guard = {
-        "role": "system",
-        "content": f"{_guard_prompt()}{memory}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}."
-        + (_ADHD_STYLE if _adhd_on() else ""),
-    }
+    persona = "" if conv.endswith("-vision") else persona_profile.persona_prompt()
+    clean_messages = _sanitize_for_persona(messages) if persona else messages
+    guard_text = _guard_prompt()
+    if persona:
+        guard_text = guard_text.replace(
+            "Keep every reply as short as possible: one short sentence, two at most, unless the user asks for detail or a list.",
+            "Keep tool-action confirmations brief (one to two sentences), while allowing natural multi-sentence replies for conversational or philosophical questions.",
+        )
+        guard_text = guard_text.replace("no greetings, ", "")
+        guard_text = guard_text.replace("No markdown or lists.", "")
+    rules_body = (
+        f"{guard_text}{memory}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}."
+        + (_ADHD_STYLE if _adhd_on() else "")
+    )
+    if persona:
+        guard_content = (
+            f"[ACTIVE PERSONA & VOICE]\n{persona}\n\n"
+            "[TOOLS & SAFETY RULES — FOR ACTIONS ONLY; NEVER OVERRIDE THE ACTIVE PERSONA VOICE]\n"
+            f"{rules_body}"
+        )
+    else:
+        guard_content = rules_body
+    guard = {"role": "system", "content": guard_content}
     said_before = [
         m["content"]
-        for m in messages[:-1]
+        for m in clean_messages[:-1]
         if m.get("role") == "user" and isinstance(m.get("content"), str)
     ]
-    convo = [guard, *messages]
-    if desktop_control_enabled() and _PC_TASK.search(last):
-        # A PC/page task gets what Open Skydive's planner gets: the task, what the
-        # user said just before (for "it", "the first one") and Ultron's own last
-        # steps (in the guard), not the old chat, whose unfinished requests and
-        # claimed "Done"s the model kept redoing.
-        earlier = " | ".join(said_before[-4:])
-        convo = [
-            guard,
-            *(m for m in messages if m.get("role") == "system"),
-            *(
-                [
-                    {
-                        "role": "system",
-                        "content": "What the user said before this, oldest first (already "
-                        f"handled; only to understand 'it', 'that', 'the first one'): {earlier}",
-                    }
-                ]
-                if earlier
-                else []
-            ),
-            {"role": "user", "content": last},
-        ]
+    pc_task = desktop_control_enabled() and bool(_PC_TASK.search(last))
     own_browser = bool(_ULTRON_BROWSER.search(" ".join([*said_before[-4:], last])))
     yield {"type": "effort", "level": "easy", "round": 0}
     try:
@@ -2659,39 +2701,89 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     except Exception:  # live data is a bonus; never block the answer
         logger.exception("ultron prefetch failed")
         live = None
-    if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):
+    has_live = bool(live and not re.search(r'Tool failed|"error"|:\n\[\]$', live))
+    page_task = bool(live) and "page open in the user's" in live
+    single_system_persona = bool(persona) and not conv.endswith("-vision") and not pc_task and not page_task
+
+    if has_live:
         yield {"type": "effort", "level": "normal", "round": 0}
         logger.warning("ultron prefetch -> %s", live[:160].replace("\n", " "))
+        live_note = (
+            "Live data fetched just now for the user's last message. Answer from it, "
+            "with the actual figures; never guess or say you lack live data:\n" + live
+        )
+    else:
+        live_note = ""
+
+    if single_system_persona:
+        folded_notes = [
+            m["content"].strip()
+            for m in clean_messages
+            if m.get("role") == "system"
+            and isinstance(m.get("content"), str)
+            and m["content"].strip()
+        ]
+        if live_note:
+            folded_notes.append(live_note)
+        if folded_notes:
+            guard = {
+                "role": "system",
+                "content": f"{guard_content}\n\n" + "\n\n".join(folded_notes),
+            }
+        convo = [guard, *(m for m in clean_messages if m.get("role") != "system")]
+    else:
+        convo = [guard, *clean_messages]
+        if pc_task:
+            # A PC/page task gets what Open Skydive's planner gets: the task, what the
+            # user said just before (for "it", "the first one") and Ultron's own last
+            # steps (in the guard), not the old chat, whose unfinished requests and
+            # claimed "Done"s the model kept redoing.
+            earlier = " | ".join(said_before[-4:])
+            convo = [
+                guard,
+                *(m for m in clean_messages if m.get("role") == "system"),
+                *(
+                    [
+                        {
+                            "role": "system",
+                            "content": "What the user said before this, oldest first (already "
+                            f"handled; only to understand 'it', 'that', 'the first one'): {earlier}",
+                        }
+                    ]
+                    if earlier
+                    else []
+                ),
+                {"role": "user", "content": last},
+            ]
+        if live_note:
+            convo.append({"role": "system", "content": live_note})
+        # Small models drift back to old requests in the history (re-click Reels, finish
+        # an earlier GitHub task) or claim an action without a tool. Restate the one to
+        # do now, last, where they pay most attention.
         convo.append(
             {
                 "role": "system",
-                "content": "Live data fetched just now for the user's last message. Answer from it, "
-                "with the actual figures; never guess or say you lack live data:\n"
-                + live,
+                "content": f"The user's request now: \u201c{last}\u201d. Do only this. Earlier "
+                "turns are finished: never redo or continue them. If it means acting on the PC "
+                "or a page, use your tools now ("
+                + (
+                    "the page is listed above: act on it by number"
+                    if live and "page open in the user's" in live
+                    else "desktop_elements first to see the screen"
+                )
+                + "); never say it's done without a tool doing it."
+                + (
+                    " Active persona: you are Vision, never call yourself Ultron; "
+                    "answer in Vision's calm, analytical voice while using the available tools."
+                    if conv.endswith("-vision")
+                    else ""
+                ),
             }
         )
-    # Small models drift back to old requests in the history (re-click Reels, finish
-    # an earlier GitHub task) or claim an action without a tool. Restate the one to
-    # do now, last, where they pay most attention.
-    convo.append(
-        {
-            "role": "system",
-            "content": f"The user's request now: \u201c{last}\u201d. Do only this. Earlier "
-            "turns are finished: never redo or continue them. If it means acting on the PC "
-            "or a page, use your tools now ("
-            + (
-                "the page is listed above: act on it by number"
-                if live and "page open in the user's" in live
-                else "desktop_elements first to see the screen"
-            )
-            + "); never say it's done without a tool doing it."
-            + (
-                " Active persona: you are Vision, never call yourself Ultron; "
-                "answer in Vision's calm, analytical voice while using the available tools."
-                if conv.endswith("-vision")
-                else ""
-            ),
-        }
+    chat_temp = (
+        float(os.environ.get("ULTRON_PERSONA_TEMP", "0.6"))
+        if single_system_persona
+        else None
     )
     nudged = shown = checked = False
     rounds = 0
@@ -2704,13 +2796,15 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     # Picking the target on a page ("the first result") needs a moment of thought:
     # with none, the model took #1 (the site logo) on Amazon 5/5; "low" on the first
     # round only fixed that (4/5) without slowing the clicks that follow.
-    page_task = bool(live) and "page open in the user's" in live
     for _ in range(
         12
     ):  # bounded tool rounds (the model often does one click per round)
         gen = _without_thinking(  # before the "<" hold-back below, or it eats the reply
             _chat_stream(
-                convo, own_browser, effort="low" if page_task and rounds == 0 else None
+                convo,
+                own_browser,
+                effort="low" if page_task and rounds == 0 else None,
+                temperature=chat_temp,
             )
         )
         buf, live, muted = "", False, False
@@ -3324,6 +3418,234 @@ def ultron_tool_switch(req: _ToolSwitch, request: Request) -> dict[str, bool]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(sorted(off)), encoding="utf-8")
     return {"on": req.on}
+
+
+class _MemoryCreate(BaseModel):
+    fact: str
+    tier: str = "core"
+    topic: str = ""
+
+
+class _MemoryUpdate(BaseModel):
+    fact: str | None = None
+    tier: str | None = None
+    topic: str | None = None
+
+
+class _PersonaUpdate(BaseModel):
+    enabled: bool | None = None
+    active_id: str | None = None
+    id: str | None = None
+    name: str | None = None
+    instructions: str | None = None
+    create: bool = False
+    delete_id: str | None = None
+    reset: bool = False
+
+
+def _require_owner() -> None:
+    from ultron import owner_lock
+
+    if owner_lock.locked() and not owner_lock.owner_ok.get():
+        raise HTTPException(status_code=403, detail="Owner lock is on")
+
+
+@ultron_router.get("/v1/ultron/memory")
+def ultron_memory_list(
+    request: Request, tier: str = "all", topic: str = ""
+) -> dict[str, Any]:
+    """List personal memories and the Core injection budget summary."""
+    _check(request)
+    from ultron.server import assistant_tools
+
+    return {
+        "items": assistant_tools.list_memories(tier=tier, topic=topic),
+        "summary": assistant_tools.memory_summary(),
+    }
+
+
+@ultron_router.post("/v1/ultron/memory")
+def ultron_memory_create(req: _MemoryCreate, request: Request) -> dict[str, Any]:
+    """Add a Core or Vault memory. With owner lock on, only the owner may."""
+    _check(request, json_body=True)
+    _require_owner()
+    from ultron.server import assistant_tools
+
+    try:
+        item = assistant_tools.add_memory(req.fact, tier=req.tier, topic=req.topic)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"item": item}
+
+
+@ultron_router.patch("/v1/ultron/memory/{memory_id}")
+def ultron_memory_update(
+    memory_id: int, req: _MemoryUpdate, request: Request
+) -> dict[str, Any]:
+    """Update a memory's text, tier, or topic. With owner lock on, only the owner may."""
+    _check(request, json_body=True)
+    _require_owner()
+    from ultron.server import assistant_tools
+
+    try:
+        item = assistant_tools.update_memory(
+            memory_id, fact=req.fact, tier=req.tier, topic=req.topic
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return {"item": item}
+
+
+@ultron_router.delete("/v1/ultron/memory/{memory_id}")
+def ultron_memory_delete(memory_id: int, request: Request) -> dict[str, Any]:
+    """Delete a memory by id. With owner lock on, only the owner may."""
+    _check(request)
+    _require_owner()
+    from ultron.server import assistant_tools
+
+    if not assistant_tools.delete_memory(memory_id):
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return {"deleted": True, "id": memory_id}
+
+
+@ultron_router.get("/v1/ultron/persona")
+def ultron_persona_get(request: Request) -> dict[str, Any]:
+    """Return the active local persona library."""
+    _check(request)
+    return persona_profile.load_persona()
+
+
+@ultron_router.put("/v1/ultron/persona")
+def ultron_persona_put(req: _PersonaUpdate, request: Request) -> dict[str, Any]:
+    """Manage the local multi-persona library. With owner lock on, only the owner may."""
+    _check(request, json_body=True)
+    _require_owner()
+    if req.reset:
+        return persona_profile.reset_personas()
+    if req.delete_id is not None:
+        try:
+            return persona_profile.delete_persona(req.delete_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if req.instructions is not None and looks_secret(req.instructions):
+        raise HTTPException(
+            status_code=400,
+            detail="I don't store passwords, codes or keys in the persona profile.",
+        )
+    try:
+        if req.create:
+            return persona_profile.create_persona(
+                req.name or "", req.instructions or "", activate=True
+            )
+        result: dict[str, Any] | None = None
+        if req.active_id is not None:
+            result = persona_profile.select_persona(req.active_id)
+        if req.id is not None or req.name is not None or req.instructions is not None:
+            target_id = req.id or (
+                req.active_id
+                if req.active_id is not None
+                else persona_profile.load_persona()["active_id"]
+            )
+            result = persona_profile.update_persona(
+                target_id, name=req.name, instructions=req.instructions
+            )
+        if req.enabled is not None:
+            result = persona_profile.save_persona({"enabled": req.enabled})
+        return result if result is not None else persona_profile.load_persona()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class _ChatCreate(BaseModel):
+    title: str = "New chat"
+
+
+class _ChatUpdate(BaseModel):
+    active: bool = False
+    title: str | None = None
+
+
+class _ChatMessagesAppend(BaseModel):
+    messages: list[dict[str, Any]]
+
+
+@ultron_router.get("/v1/ultron/chats")
+def ultron_chats_list(request: Request) -> dict[str, Any]:
+    """List saved chat sessions and the active session."""
+    _check(request)
+    return chat_sessions.list_sessions()
+
+
+@ultron_router.post("/v1/ultron/chats")
+def ultron_chats_create(request: Request, req: _ChatCreate | None = None) -> dict[str, Any]:
+    """Create and activate a new chat session. With owner lock on, only the owner may."""
+    _check(request, json_body=True)
+    _require_owner()
+    title = req.title if req is not None else "New chat"
+    session = chat_sessions.create_session(title=title)
+    return {"session": session, "active_id": session["id"]}
+
+
+@ultron_router.get("/v1/ultron/chats/{chat_id}")
+def ultron_chats_get(chat_id: str, request: Request) -> dict[str, Any]:
+    """Return one full chat session."""
+    _check(request)
+    session = chat_sessions.get_session(chat_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return session
+
+
+@ultron_router.patch("/v1/ultron/chats/{chat_id}")
+def ultron_chats_update(
+    chat_id: str, req: _ChatUpdate, request: Request
+) -> dict[str, Any]:
+    """Activate and/or rename a chat session. With owner lock on, only the owner may."""
+    _check(request, json_body=True)
+    _require_owner()
+    session: dict[str, Any] | None = None
+    if req.active:
+        session = chat_sessions.activate_session(chat_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+    if req.title is not None:
+        try:
+            session = chat_sessions.rename_session(chat_id, req.title)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if session is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+    if session is None:
+        session = chat_sessions.get_session(chat_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+    return {"session": session}
+
+
+@ultron_router.post("/v1/ultron/chats/{chat_id}/messages")
+def ultron_chats_append(
+    chat_id: str, req: _ChatMessagesAppend, request: Request
+) -> dict[str, Any]:
+    """Append message turn(s) to a chat session. With owner lock on, only the owner may."""
+    _check(request, json_body=True)
+    _require_owner()
+    session = chat_sessions.append_messages(chat_id, req.messages)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return session
+
+
+@ultron_router.delete("/v1/ultron/chats/{chat_id}")
+def ultron_chats_delete(chat_id: str, request: Request) -> dict[str, Any]:
+    """Delete a chat session. With owner lock on, only the owner may."""
+    _check(request)
+    _require_owner()
+    result = chat_sessions.delete_session(chat_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return result
 
 
 @ultron_router.post("/v1/ultron/pilot")

@@ -222,7 +222,8 @@ def test_spare_model_cooldown_skips_dead_primary_until_expiry(monkeypatch):
     shared.close()
 
 
-def test_instant_greeting_fast_path_is_strictly_anchored():
+def test_instant_greeting_fast_path_is_strictly_anchored(monkeypatch):
+    monkeypatch.setattr(b.persona_profile, "persona_prompt", lambda: "")
     for greeting, expected in (
         ("hi", "Hello. How can I help?"),
         ("Hi!", "Hello. How can I help?"),

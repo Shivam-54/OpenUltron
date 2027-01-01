@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
-import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
+import { Brain, ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, PanelLeft, Send, Settings2, Square, SquarePen, X } from 'lucide-react';
 import { authHeaders, fetchUltronDiagnostics, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { cameraCommand, checkLink, fetchHistory, hub, hudListening, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onNativePhone, onPhone, onWebPhone, saveLink, setupLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
@@ -25,6 +25,8 @@ import { UpdateSheet, useUpdate } from '../components/PhoneUpdate';
 import { LinkQr, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { Tip } from '../components/Tip';
+import { MemoryDrawer } from '../components/MemoryDrawer';
+import { ChatSidebar, type ChatSession, type ChatSessionSummary } from '../components/ChatSidebar';
 import { answer, cloudNames, errorText, forgetPcKeys, gemmaState, openKeyPage, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
 import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
@@ -128,7 +130,7 @@ const PRE_ROLL_S = 0.5; // audio kept from before the voice was noticed
 const RING_S = MAX_UTTERANCE_MS / 1000 + 2;
 const HISTORY_LIMIT = 12;
 const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent to the model
-const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
+const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new\s*chat|new\s+conversation|fresh\s+(conversation|chat))\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 // Saying just one of these while Ultron talks stops it, with no reply.
 const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
@@ -358,6 +360,13 @@ export function UltronPage() {
   }, []);
   type Action = { ts: number; channel: string; tool: string; args: string; result: string };
   const [actions, setActions] = useState<Action[] | null>(null);
+  const [showMemory, setShowMemory] = useState(false);
+  const [showChats, setShowChats] = useState(false);
+  const [chatSessions, setChatSessions] = useState<ChatSessionSummary[]>([]);
+  const [activeChatId, setActiveChatId] = useState('');
+  const activeChatIdRef = useRef('');
+  activeChatIdRef.current = activeChatId;
+  const startNewChatRef = useRef<(stopCurrent?: boolean) => Promise<void>>(async () => {});
   const openActions = useCallback(() => {
     setActions([]);
     fetch(hub() + '/v1/ultron/actions?limit=150', { headers: authHeaders() })
@@ -409,13 +418,15 @@ export function UltronPage() {
   };
   const relink = useCallback(async () => {
     const ok = await checkLink();
-    if (onPhone()) setLinkState(ok ? 'synced' : 'standalone');
-    // Shared chat: show where you left off (on the PC or the phone), and remember it.
-    const past = await fetchHistory();
-    syncSharedHistory(past);
-    const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
-    if (!historyRef.current.length)
-      historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
+    if (onPhone()) {
+      setLinkState(ok ? 'synced' : 'standalone');
+      // Shared chat: show where you left off (on the PC or the phone), and remember it.
+      const past = await fetchHistory();
+      syncSharedHistory(past);
+      const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
+      if (!historyRef.current.length)
+        historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
+    }
     return ok;
   }, [syncSharedHistory]);
   useEffect(() => {
@@ -613,18 +624,61 @@ export function UltronPage() {
   const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const phaseRef = useRef<Phase>('idle');
+  const applyChatSession = useCallback((session: ChatSession) => {
+    activeChatIdRef.current = session.id;
+    setActiveChatId(session.id);
+    replyRef.current = '';
+    setLog(
+      session.messages.map((m) => ({
+        role: m.role === 'user' ? 'user' : 'ultron',
+        text: m.text,
+      })),
+    );
+    historyRef.current = session.messages
+      .slice(-HISTORY_LIMIT)
+      .map((m) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.text,
+      }));
+  }, []);
+
+  const refreshChatList = useCallback(async () => {
+    if (onPhone()) return;
+    try {
+      const r = await fetch(`${hub()}/v1/ultron/chats`, { headers: authHeaders() });
+      if (!r.ok) return;
+      const data = (await r.json()) as {
+        active_id: string;
+        sessions: ChatSessionSummary[];
+      };
+      if (Array.isArray(data.sessions)) setChatSessions(data.sessions);
+    } catch {
+      // ignore transient network errors during background list refresh
+    }
+  }, []);
+
   useEffect(() => {
     if (onPhone()) return;
     let alive = true;
-    const pollHistory = async () => {
-      if (phaseRef.current === 'thinking' || phaseRef.current === 'speaking') return;
-      const entries = await fetchHistory(60);
-      if (alive) syncSharedHistory(entries);
+    const loadInitialChats = async () => {
+      try {
+        const r = await fetch(`${hub()}/v1/ultron/chats`, { headers: authHeaders() });
+        if (!r.ok || !alive) return;
+        const data = (await r.json()) as {
+          active_id: string;
+          sessions: ChatSessionSummary[];
+          active: ChatSession;
+        };
+        if (!alive) return;
+        if (Array.isArray(data.sessions)) setChatSessions(data.sessions);
+        if (data.active) applyChatSession(data.active);
+      } catch {
+        // leave empty chat until the server is reachable
+      }
     };
-    void pollHistory();
-    const id = window.setInterval(() => void pollHistory(), 12000);
-    return () => { alive = false; window.clearInterval(id); };
-  }, [syncSharedHistory]);
+    void loadInitialChats();
+    return () => { alive = false; };
+  }, [applyChatSession]);
   const levelRef = useRef(0);
   // What the orb reacts to beyond the phase: effort and tools from the brain's
   // status frames, and one-off beats (performance.now() times).
@@ -1143,6 +1197,7 @@ export function UltronPage() {
         historyRef.current = [];
         replyRef.current = '';
         localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
+        if (!onPhone() && isSynced()) void startNewChatRef.current(false);
         say({ role: 'ultron', text: 'Fresh start.' });
         abortRef.current = null;
         return resume();
@@ -1154,17 +1209,26 @@ export function UltronPage() {
         h.push({ role: 'assistant', content: `${replyRef.current.trimEnd()}…` });
       replyRef.current = '';
       historyRef.current.push({ role: 'user', content: text });
+      const synced = isSynced();
       // A worked example pins the persona harder than the system prompt alone:
       // Nemotron otherwise falls back to "I'm a model trained by NVIDIA".
-      const persona = [
-        { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
-        { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
-      ];
+      // When synced to the PC brain, the backend's saved personal persona governs instead.
+      const persona = synced
+        ? []
+        : [
+            { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
+            { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
+          ];
       // Away from the PC the phone looks things up itself; linked, the PC's brain does.
-      const looked = onNativePhone() && !isSynced() ? (visionRef.current ? '' : HANDS_NOTE) + memoryNote() + (await facts(text, abort.signal)) : '';
+      const looked = onNativePhone() && !synced ? (visionRef.current ? '' : HANDS_NOTE) + memoryNote() + (await facts(text, abort.signal)) : '';
       if (runId !== runIdRef.current) return;
       const language = replyIn(text, s.lang);
-      const messages = [{ role: 'system', content: systemPrompt(s) + looked + language }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
+      const clientSystem = synced ? (looked + language).trim() : systemPrompt(s) + looked + language;
+      const messages = [
+        ...(clientSystem ? [{ role: 'system', content: clientSystem }] : []),
+        ...persona,
+        ...historyRef.current.slice(-HISTORY_LIMIT),
+      ];
 
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
@@ -1278,7 +1342,7 @@ export function UltronPage() {
             headers: authHeaders({ 'Content-Type': 'application/json' }),
             // events: status frames (effort, tool use) for the orb, mixed into the text
             body: JSON.stringify({
-              conversation_id: 'voice',
+              conversation_id: activeChatIdRef.current || 'voice',
               spoken, // heard, not typed: answering a pending action needs a voice match
               messages,
               events: true,
@@ -1397,14 +1461,36 @@ export function UltronPage() {
       orbRef.current.effort = 'easy';
       // History goes back to the cloud, so store it without the creator's name.
       historyRef.current.push({ role: 'assistant', content: cleanForSpeech(full) });
-      if (full) void logTurn(text, cleanForSpeech(full, s.creator)); // PC and phone share it
+      if (full) {
+        const cleanedReply = cleanForSpeech(full, s.creator);
+        if (onPhone()) {
+          void logTurn(text, cleanedReply); // PC and phone share it
+        } else {
+          const cid = activeChatIdRef.current;
+          if (cid) {
+            const ts = Date.now() / 1000;
+            void fetch(`${hub()}/v1/ultron/chats/${encodeURIComponent(cid)}/messages`, {
+              method: 'POST',
+              headers: authHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({
+                messages: [
+                  { id: `u-${ts}-${Math.random().toString(36).slice(2, 7)}`, role: 'user', text, ts },
+                  { id: `a-${ts}-${Math.random().toString(36).slice(2, 7)}`, role: 'ultron', text: cleanedReply, ts: ts + 0.001 },
+                ],
+              }),
+            })
+              .then((res) => (res.ok ? refreshChatList() : undefined))
+              .catch(() => undefined);
+          }
+        }
+      }
       awakeRef.current = Date.now() + FOLLOW_UP_MS;
       markSpoke();
       setAwakeUntil(awakeRef.current);
       abortRef.current = null;
       resume();
     },
-    [go, orbBeat, playBrowser, playKokoro, relink, resume, say],
+    [go, orbBeat, playBrowser, playKokoro, refreshChatList, relink, resume, say],
   );
 
   /** Speak a server event (fired reminder, morning brief) without asking the model. */
@@ -1676,6 +1762,28 @@ export function UltronPage() {
     navigate('/');
   }, [navigate, shutdown]);
 
+  const startNewChat = useCallback(async (stopCurrent = true) => {
+    if (onPhone()) return;
+    if (stopCurrent) interrupt();
+    try {
+      const r = await fetch(`${hub()}/v1/ultron/chats`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ title: 'New chat' }),
+      });
+      if (!r.ok) return;
+      const data = (await r.json()) as { session: ChatSession };
+      if (data.session) {
+        applyChatSession(data.session);
+        setShowChats(false);
+        void refreshChatList();
+      }
+    } catch {
+      // keep current UI state if backend is unreachable
+    }
+  }, [applyChatSession, interrupt, refreshChatList]);
+  startNewChatRef.current = startNewChat;
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.closest('input, textarea, select, .jv-tools, .jv-toolbtn');
@@ -1687,13 +1795,15 @@ export function UltronPage() {
           setToolMenu(false);
           if (draft.startsWith('/')) setDraft('');
         } else if (showSettings) setShowSettings(false);
+        else if (showMemory) setShowMemory(false);
+        else if (showChats) setShowChats(false);
         else if (actions) setActions(null);
         else exitHud();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, draft, exitHud, onCore, showSettings, toolsOpen]);
+  }, [actions, draft, exitHud, onCore, showChats, showMemory, showSettings, toolsOpen]);
 
   useEffect(() => () => shutdown(), [shutdown]);
   // The setup's sentences start with "Ultron": don't answer them.
@@ -2061,6 +2171,29 @@ export function UltronPage() {
               <Eye size={18} />
             </button>
           </Tip>
+          {!onPhone() && (
+            <Tip text="Chats: switch conversations or start a new chat" side="bottom">
+              <button
+                className={`jv-icon ${showChats ? 'jv-icon-on' : ''}`}
+                onClick={() => {
+                  setShowChats(true);
+                  void refreshChatList();
+                }}
+                aria-label="Chats"
+              >
+                <PanelLeft size={18} />
+              </button>
+            </Tip>
+          )}
+          <Tip text="Memory & Persona: Core basics, Ultron's voice, and on-demand Vault" side="bottom">
+            <button
+              className={`jv-icon ${showMemory ? 'jv-icon-on' : ''}`}
+              onClick={() => setShowMemory(true)}
+              aria-label="Memory and Persona"
+            >
+              <Brain size={18} />
+            </button>
+          </Tip>
           <Tip text="Activity log: every tool Ultron used, newest first, with secrets hidden" side="bottom">
             <button className="jv-icon" onClick={openActions} aria-label="Activity log">
               <History size={18} />
@@ -2091,11 +2224,26 @@ export function UltronPage() {
 
       <main className="jv-stage">
         <aside className={`jv-panel jv-log ${folded.log ? 'jv-folded' : ''}`} aria-label="Transcript">
-          <button className="jv-fold" onClick={() => fold('log')} aria-expanded={!folded.log}>
-            <h2>Transcript</h2>
-            {folded.log && <span className="jv-sum">{[...log].reverse().find((l) => l.role !== 'system' && l.text)?.text ?? 'No messages yet'}</span>}
-            <ChevronDown className="jv-chev" size={16} aria-hidden />
-          </button>
+          <div className="jv-log-head">
+            <button className="jv-fold" onClick={() => fold('log')} aria-expanded={!folded.log}>
+              <h2>Transcript</h2>
+              {folded.log && <span className="jv-sum">{[...log].reverse().find((l) => l.role !== 'system' && l.text)?.text ?? 'No messages yet'}</span>}
+              <ChevronDown className="jv-chev" size={16} aria-hidden />
+            </button>
+            {!onPhone() && (
+              <Tip text="Start a new chat" side="bottom">
+                <button
+                  type="button"
+                  className="jv-new-chat-btn"
+                  onClick={() => void startNewChat(true)}
+                  aria-label="New chat"
+                >
+                  <SquarePen size={13} />
+                  <span>+ New chat</span>
+                </button>
+              </Tip>
+            )}
+          </div>
           <div className="jv-body" inert={folded.log}>
           <div ref={logRef} className="jv-log-body" aria-live="polite">
             {!log.some((l) => l.role !== 'system') && <p className="jv-hint">{transcriptStandbyHint(!!settings.autoListen, !!settings.wakeWord)}</p>}
@@ -2372,6 +2520,35 @@ export function UltronPage() {
       </form>
       </>
       )}
+
+      {showChats && (
+        <ChatSidebar
+          sessions={chatSessions}
+          activeId={activeChatId}
+          onClose={() => setShowChats(false)}
+          onSelect={(session) => {
+            interrupt();
+            applyChatSession(session);
+            setShowChats(false);
+            void refreshChatList();
+          }}
+          onNewChat={(session) => {
+            interrupt();
+            applyChatSession(session);
+            setShowChats(false);
+            void refreshChatList();
+          }}
+          onDelete={(result, deletedId) => {
+            if (activeChatIdRef.current === deletedId) {
+              interrupt();
+              applyChatSession(result.active);
+            }
+            void refreshChatList();
+          }}
+        />
+      )}
+
+      {showMemory && <MemoryDrawer onClose={() => setShowMemory(false)} />}
 
       {actions && (
         <div className="jv-scrim" onClick={() => setActions(null)}>
@@ -3131,6 +3308,58 @@ html[data-ultron-native="clear"] .jv-top,html[data-ultron-native="frosted"] .jv-
 .jv-swatches button.on{border-color:#fff}
 .jv-reset{height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--muted);cursor:pointer}
 .jv-reset:hover{color:var(--text);border-color:var(--acc)}
+.jv-memory{width:min(460px,100%);gap:14px}
+.jv-mem-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:4px;border:1px solid var(--line);border-radius:12px;background:rgba(0,0,0,.22)}
+.jv-mem-tabs button{height:36px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:600 12px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.14em;text-transform:uppercase;cursor:pointer;transition:background .15s,color .15s}
+.jv-mem-tabs button.on{background:color-mix(in srgb,var(--acc) 22%,transparent);color:var(--text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 55%,transparent)}
+.jv-mem-pane{display:flex;flex-direction:column;gap:12px;min-height:0}
+.jv-mem-budget{display:flex;flex-direction:column;gap:6px;font:12px/1.2 "Cascadia Mono",Consolas,monospace;color:var(--muted)}
+.jv-mem-meter{height:4px;border-radius:999px;background:var(--line);overflow:hidden}
+.jv-mem-meter span{display:block;height:100%;background:var(--acc);transition:width .2s ease}
+.jv-mem-add{display:flex;gap:8px;align-items:center}
+.jv-mem-add input,.jv-mem-vault-add input,.jv-mem-edit input{flex:1;min-width:0;height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#0a1a22;color:var(--text);font-size:14px}
+.jv-mem-vault-add textarea,.jv-mem-edit textarea,.jv-memory label>textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#0a1a22;color:var(--text);font-family:inherit;font-size:14px;line-height:1.45;resize:vertical}
+.jv-mem-vault-add,.jv-mem-edit{display:flex;flex-direction:column;gap:8px}
+.jv-mem-add .jv-reset,.jv-mem-actions .jv-reset,.jv-mem-vault-add .jv-reset{height:34px;padding:0 12px;font-size:12px}
+.jv-mem-pills{display:flex;flex-wrap:wrap;gap:6px}
+.jv-mem-pills button{padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--muted);font-size:12px;cursor:pointer}
+.jv-mem-pills button.on{border-color:var(--acc);color:var(--text);background:color-mix(in srgb,var(--acc) 18%,transparent)}
+.jv-mem-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.jv-mem-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02)}
+.jv-mem-badge{align-self:flex-start;padding:2px 8px;border:1px solid color-mix(in srgb,var(--acc) 45%,transparent);border-radius:999px;background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--acc);font:600 10px/1.4 "Cascadia Mono",Consolas,monospace;letter-spacing:.1em;text-transform:uppercase}
+.jv-mem-text{margin:0;font-size:14px;line-height:1.45;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
+.jv-mem-actions{display:flex;flex-wrap:wrap;gap:6px}
+.jv-mem-del:hover{border-color:#ff7b72;color:#ffb4a8}
+.jv-mem-err{margin:0;padding:8px 10px;border:1px solid color-mix(in srgb,#ff7b72 55%,transparent);border-radius:8px;background:rgba(255,90,90,.12);color:#ffb4a8;font-size:13px}
+.jv-mem-ok{margin:0;color:#4ade80;font-size:13px}
+.jv-persona-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.jv-persona-head .jv-reset{height:32px;padding:0 12px;font-size:12px}
+.jv-persona-list{display:flex;flex-direction:column;gap:6px}
+.jv-persona-card{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02);color:var(--text);font-size:14px;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.jv-persona-card:hover{border-color:color-mix(in srgb,var(--acc) 55%,transparent)}
+.jv-persona-card.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.jv-persona-dot{width:10px;height:10px;flex:none;border-radius:50%;border:1.5px solid var(--muted)}
+.jv-persona-card.on .jv-persona-dot{border-color:var(--acc);background:var(--acc)}
+.jv-persona-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jv-log-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.jv-log-head .jv-fold{flex:1;min-width:0;margin-bottom:0}
+.jv-log-head .jv-fold h2{margin:0}
+.jv-new-chat-btn{flex:none;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.03);color:var(--muted);font:600 11px/1 "Cascadia Mono",Consolas,monospace;cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s}
+.jv-new-chat-btn:hover{border-color:var(--acc);color:var(--text)}
+.jv-scrim-left{justify-content:flex-start}
+.jv-chat-sidebar{width:min(340px,100%);gap:14px;border-left:0;border-right:1px solid var(--line);animation:jv-slide-left .22s ease-out}
+.jv-chat-head-actions{display:flex;align-items:center;gap:8px}
+.jv-chat-new-btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;font-size:12px;white-space:nowrap}
+.jv-chat-list{display:flex;flex-direction:column;gap:6px;overflow-y:auto;min-height:0}
+.jv-chat-item{display:flex;align-items:center;gap:4px;padding:4px 6px 4px 4px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02);transition:border-color .15s,background .15s}
+.jv-chat-item:hover{border-color:color-mix(in srgb,var(--acc) 55%,transparent)}
+.jv-chat-item.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.jv-chat-select{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;padding:6px 8px;border:0;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.jv-chat-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:var(--text)}
+.jv-chat-meta{font:11px/1 "Cascadia Mono",Consolas,monospace;color:var(--muted)}
+.jv-chat-del{flex:none;display:grid;place-items:center;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}
+.jv-chat-del:hover{color:#ffb4a8;background:rgba(255,90,90,.12)}
+@keyframes jv-slide-left{from{transform:translateX(-100%)}to{transform:none}}
 .jv-tour-scrim{justify-content:center;align-items:center;z-index:20;background:rgba(0,0,0,.6)}
 .jv-tour{width:min(560px,calc(100% - 32px));max-height:calc(100% - 48px);overflow-y:auto;gap:12px;padding:24px 28px;font-size:15px;line-height:1.55;color:var(--text)}
 .jv-tour h2{margin:0;font:600 15px/1.2 "Cascadia Mono",Consolas,monospace;letter-spacing:.25em;text-transform:uppercase;color:var(--acc)}

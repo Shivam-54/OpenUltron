@@ -321,11 +321,25 @@ def db() -> sqlite3.Connection:
     con.executescript(
         """
         CREATE TABLE IF NOT EXISTS actions (ts REAL, channel TEXT, tool TEXT, args TEXT, result TEXT);
-        CREATE TABLE IF NOT EXISTS memory (id INTEGER PRIMARY KEY, fact TEXT UNIQUE, ts REAL);
+        CREATE TABLE IF NOT EXISTS memory (
+            id INTEGER PRIMARY KEY,
+            fact TEXT UNIQUE,
+            ts REAL,
+            tier TEXT NOT NULL DEFAULT 'core',
+            topic TEXT NOT NULL DEFAULT '',
+            updated_at REAL
+        );
         CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY, due REAL, text TEXT, done INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
         """
     )
+    cols = {row[1] for row in con.execute("PRAGMA table_info(memory)").fetchall()}
+    if "tier" not in cols:
+        con.execute("ALTER TABLE memory ADD COLUMN tier TEXT NOT NULL DEFAULT 'core'")
+    if "topic" not in cols:
+        con.execute("ALTER TABLE memory ADD COLUMN topic TEXT NOT NULL DEFAULT ''")
+    if "updated_at" not in cols:
+        con.execute("ALTER TABLE memory ADD COLUMN updated_at REAL")
     return con
 
 

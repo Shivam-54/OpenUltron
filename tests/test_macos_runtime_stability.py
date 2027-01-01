@@ -157,6 +157,35 @@ def test_ultron_hud_command_input_uses_autogrow_textarea():
     assert ".jv-user{white-space:pre-wrap}" in tsx
 
 
+def test_ultron_hud_wires_memory_drawer_to_backend_routes():
+    root = Path(__file__).parents[1]
+    page = (root / "frontend" / "src" / "pages" / "UltronPage.tsx").read_text(encoding="utf-8")
+    assert "import { MemoryDrawer } from '../components/MemoryDrawer';" in page
+    assert "showMemory && <MemoryDrawer" in page
+    assert "else if (showMemory) setShowMemory(false);" in page
+
+    drawer = (root / "frontend" / "src" / "components" / "MemoryDrawer.tsx").read_text(encoding="utf-8")
+    assert "/v1/ultron/memory" in drawer
+    assert "/v1/ultron/persona" in drawer
+    assert "authHeaders(" in drawer
+    assert "Move to Vault" in drawer
+    assert "Move to Core" in drawer
+
+
+def test_ultron_hud_wires_chat_sidebar_and_isolated_sessions():
+    root = Path(__file__).parents[1]
+    page = (root / "frontend" / "src" / "pages" / "UltronPage.tsx").read_text(encoding="utf-8")
+    assert "import { ChatSidebar" in page
+    assert "showChats && (" in page
+    assert "else if (showChats) setShowChats(false);" in page
+    assert "conversation_id: activeChatIdRef.current || 'voice'" in page
+    assert "new\\s*chat" in page
+
+    sidebar = (root / "frontend" / "src" / "components" / "ChatSidebar.tsx").read_text(encoding="utf-8")
+    assert "/v1/ultron/chats" in sidebar
+    assert "authHeaders(" in sidebar
+
+
 def test_ultron_desktop_load_env_does_not_add_windows_espeak_path(monkeypatch, tmp_path):
     monkeypatch.setattr(ultron_desktop, "IS_WIN", False)
     monkeypatch.setattr(ultron_desktop, "KEYS", tmp_path / "missing.env")
